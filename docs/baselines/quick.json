@@ -1,0 +1,18 @@
+{
+  "profile": "quick",
+  "counts": {
+    "tasks": 54,
+    "exams": 8,
+    "answers": 216,
+    "files": 54,
+    "fixed_variants": 2
+  },
+  "python": "3.14.0",
+  "platform": "Windows",
+  "completed_attempts": 4,
+  "analytics_median_ms": 1.11,
+  "analytics_selects": 3,
+  "compact_json_bytes": 15545,
+  "detailed_json_bytes": 19185,
+  "peak_python_bytes": 110158
+}

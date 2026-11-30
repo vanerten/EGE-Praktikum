@@ -1,0 +1,8 @@
+.venv/
+.venv315/
+__pycache__/
+.pytest_cache/
+data/
+dist/
+.ruff_cache/
+dev-wheelhouse/

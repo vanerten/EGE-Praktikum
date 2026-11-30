@@ -1,0 +1,20 @@
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),assert=require('node:assert/strict');
+module.exports=(async()=>{
+ const nodes=new Map();const node=s=>{if(!nodes.has(s))nodes.set(s,{innerHTML:'',setAttribute(){},style:{},classList:{add(){},remove(){}}});return nodes.get(s)};
+ const context=vm.createContext({document:{querySelector:node,querySelectorAll:()=>[]},window:{addEventListener(){}},bindPythonWindow(){},showPythonErrorLocation(){},bindPythonIndentation(){},formatCondition:s=>s,clearTimeout(){},setTimeout:()=>1});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/answer-save.js'),'utf8'),context);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/app.js'),'utf8').replace(/boot\(\);\s*$/,''),context);
+ const call=s=>vm.runInContext(s,context);
+ call("examData={exam:{id:7,mode:'training',closed:false,remaining:0},answers:[{pool:13,task_id:1,kind:'number',title:'IP',body:'Condition',text:'26',scratch_code:'',stdin:'',program_output:''}],files:[]};current=1;api=async()=>({check_result:'correct',expected:'26'});renderExam()");
+ const html=node('#root').innerHTML;
+ assert(html.includes('Без таймера'));assert(html.includes('id="training-check"'));assert(html.includes('Завершить тренировку'));
+ assert.equal(call('current'),13);
+ await node('#training-check').onclick();
+ assert(node('#check-result').innerHTML.includes('Верно'));
+ assert.equal(call('examData.answers[0].check_result'),'correct');
+ node('#answer').oninput({target:{value:'wrong'}});
+ assert.equal(call('examData.answers[0].check_result'),undefined);
+ assert(node('#check-result').textContent.includes('Проверьте его заново'));
+ assert.equal(call('examData.exam.closed'),false);
+ return true;
+})();

@@ -1,0 +1,18 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["dist", "data", ".pytest_cache", ".venv", ".venv315", "dev-wheelhouse"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]
+
+[tool.ruff.format]
+exclude = [".specify/**"]
+quote-style = "single"
+indent-style = "space"
+line-ending = "lf"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = ["browser: настоящие браузерные сценарии, включаются EGE_BROWSER_TESTS=1"]

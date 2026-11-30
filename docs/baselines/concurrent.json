@@ -1,0 +1,19 @@
+{
+  "attempts": 160,
+  "completed_report_rows": 144,
+  "analytics": {
+    "median_ms": 40.54,
+    "selects": 3
+  },
+  "readiness": {
+    "median_ms": 2.79,
+    "selects": 4
+  },
+  "concurrent": {
+    "clients": 16,
+    "successful_saves": 64,
+    "wall_ms": 1011.65,
+    "median_ms": 21.64,
+    "max_ms": 960.28
+  }
+}

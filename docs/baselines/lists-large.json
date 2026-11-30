@@ -1,0 +1,33 @@
+{
+  "profile": "large",
+  "counts": {
+    "tasks": 540,
+    "exams": 1600,
+    "answers": 43200,
+    "files": 540,
+    "fixed_variants": 20
+  },
+  "python": "3.14.0",
+  "platform": "Windows",
+  "legacy_admin": {
+    "median_ms": 569.01,
+    "json_bytes": 934593
+  },
+  "works_first_load": {
+    "median_ms": 17.65,
+    "json_bytes": 11168
+  },
+  "bank_first_load": {
+    "median_ms": 14.44,
+    "json_bytes": 7750
+  },
+  "legacy_students": {
+    "median_ms": 49.26,
+    "json_bytes": 330022
+  },
+  "students_page": {
+    "median_ms": 6.57,
+    "json_bytes": 2335
+  },
+  "reachable_attempts": 1600
+}
