@@ -122,6 +122,31 @@ def test_manual_review_queue_matches_result_scoring(tmp_path, monkeypatch):
     assert teacher.get(endpoint).json()['total'] == 6
 
 
+def test_recheck_keeps_original_answer_format(tmp_path, monkeypatch):
+    app, teacher, student, headers = setup(tmp_path, monkeypatch)
+    eid = student.post('/api/start', json={}, headers=headers).json()['exam_id']
+    original = student.get('/api/exam').json()['answers'][0]
+    student.put('/api/answers/1', json={'text': '2', 'exam_id': eid}, headers=headers)
+    student.post('/api/finish', json={}, headers=headers).raise_for_status()
+    task = next(
+        t for t in teacher.get('/api/admin').json()['tasks'] if t['id'] == original['task_id']
+    )
+    edited = (
+        teacher.put(
+            f'/api/admin/tasks/{task["id"]}',
+            json=task | {'expected': '2 3', 'answer_rows': 1, 'answer_cols': 2},
+            headers=headers,
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert edited['id'] != task['id']
+    teacher.post(f'/api/admin/exams/{eid}/recheck', json={}, headers=headers).raise_for_status()
+    result = teacher.get(f'/api/admin/results/{eid}').json()['answers'][0]
+    assert result['expected'] == task['expected'] and result['answer_rows'] == 0
+    assert result['check_result'] == 'correct'
+
+
 def test_bank_filters_choices_and_day_recheck_all_pages(tmp_path, monkeypatch):
     app, teacher, student, h = setup(tmp_path, monkeypatch)
     original = seed_history(app, student, h)

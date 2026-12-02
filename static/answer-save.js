@@ -8,6 +8,10 @@ function setSaveStatus(text){
  }
  document.querySelector('#finish-review')?.dispatchEvent?.(new Event('answer-save-status'));
 }
+function showEmergencyDraftDownload(){
+ const download=document.querySelector('#emergency-draft-download');
+ if(download)download.hidden=![...dirty.values()].some(value=>value.local_saved===false);
+}
 
 function rememberAnswerChange(answer){
  const rev=++version;
@@ -22,20 +26,24 @@ function rememberAnswerChange(answer){
   rev
  };
  dirty.set(answer.pool,payload);
- if(typeof storeDraft==='function')storeDraft(answer.pool,payload,rev);
+ payload.local_saved=typeof storeDraft==='function'&&storeDraft(answer.pool,payload,rev)===true;
+ showEmergencyDraftDownload();
  setSaveStatus('Сохранение…');
 }
 
 function scheduleAnswerSave(){
  clearTimeout(saveTimer);
  saveTimer=setTimeout(async()=>{
+  if(!dirty.size)return;
   if(typeof backgroundAllowsAttempt==='function'&&!backgroundAllowsAttempt()){
-   setSaveStatus('Сохранено в браузере. Ожидаем восстановление связи…');
+   setSaveStatus([...dirty.values()].every(value=>value.local_saved)
+    ?'Сохранено в браузере. Ожидаем восстановление связи…'
+    :'Черновик только в открытой вкладке. Скачайте его перед выходом.');
+   showEmergencyDraftDownload();
    return;
   }
   try{
    await flush();
-   if(document.querySelector('#saved'))setSaveStatus('Сохранено');
   }catch(error){
    setSaveStatus('Ошибка сохранения: '+error.message);
    notice('Ответ не сохранён: '+error.message+'. Повторите переход или сдачу после восстановления связи.');
@@ -58,7 +66,7 @@ function queueSave(pool,payload,rev){
     if(typeof removeDraft==='function')removeDraft(payload.exam_id,pool,rev);
    }else if(entry?.exam_id===payload.exam_id&&answer){
     entry.base_revision=answer.answer_revision;
-    if(typeof storeDraft==='function')storeDraft(pool,entry,entry.rev);
+    if(typeof storeDraft==='function')entry.local_saved=storeDraft(pool,entry,entry.rev)===true;
    }
 
    if(answer){
@@ -70,7 +78,8 @@ function queueSave(pool,payload,rev){
    const entry=dirty.get(pool);
    if(error.status===409&&entry?.exam_id===payload.exam_id){
     entry.blocked=true;
-    notice('Черновик сохранён в браузере, но не отправлен: '+error.message);
+    notice((entry.local_saved?'Черновик сохранён в браузере, но не отправлен: '
+     :'Черновик остался в открытой вкладке. Скачайте его перед выходом. ')+error.message);
    }
    throw error;
   }
@@ -82,14 +91,17 @@ async function flush(){
  clearTimeout(saveTimer);
  for(const [pool,value] of [...dirty]){
   if(value.blocked)continue;
-  const {rev,blocked,...payload}=value;
+  const {rev,blocked,local_saved,...payload}=value;
   await queueSave(pool,payload,rev);
  }
  await pending;
  if([...dirty.values()].some(value=>value.blocked)){
   throw Error('Есть неотправленный черновик. Скачайте его или обновите работу для сравнения с ответом на сервере.');
  }
- if(document.querySelector('#saved')&&!dirty.size&&!examData?.exam?.closed)setSaveStatus('Сохранено');
+ if(!dirty.size){
+  if(document.querySelector('#saved')&&!examData?.exam?.closed)setSaveStatus('Сохранено');
+ }
+ showEmergencyDraftDownload();
  if(typeof toolsStatus==='function')toolsStatus();
 }
 
@@ -151,10 +163,13 @@ function confirmFinish(){
    retry.disabled=saving;
    confirm.disabled=saving||!isCurrent();
    if(!isCurrent())return;
-   const html=
-    group('Без ответа',examData.answers.filter(a=>!a.text?.trim()&&!(a.kind==='code'&&a.program_output?.trim())))+
-    group('Вернуться позже',examData.answers.filter(a=>a.flagged))+
-    group('Не отправлены',pendingDrafts);
+   const unanswered=examData.answers.filter(a=>!a.text?.trim()&&!(a.kind==='code'&&a.program_output?.trim()));
+   const flagged=examData.answers.filter(a=>a.flagged);
+   const filled=examData.answers.length-unanswered.length;
+   const html='<p><strong>С ответом: '+filled+' из '+examData.answers.length+'</strong> · Без ответа: '+unanswered.length+'</p>'+
+    (pendingDrafts.length?group('Не отправлены',pendingDrafts):'')+
+    (unanswered.length?group('Без ответа',unanswered):'')+
+    (flagged.length?group('Вернуться позже',flagged):'');
    if(html!==summaryHtml){
     const focused=summary.contains(document.activeElement);
     summary.innerHTML=summaryHtml=html;

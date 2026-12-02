@@ -1,4 +1,5 @@
 import pytest
+from pathlib import Path
 
 from test_lists import seed_history
 from test_scoring import setup
@@ -39,6 +40,7 @@ def test_bulk_delete_selected_only_and_stale_ids(tmp_path, monkeypatch):
     assert (tmp_path / 'files' / bank_file).read_bytes() == b'2'
     assert teacher.get('/api/admin/results/' + str(ids[2])).status_code == 200
     assert student.get('/api/me').status_code == 200
+    assert student.get('/api/my-exams').json()['deleted_exam_ids'] == ids[:2]
     stale = teacher.post(endpoint, json={'exam_ids': ids[:2]}, headers=headers).json()
     assert stale['deleted'] == [] and stale['missing'] == ids[:2]
     # A stale selection cannot address a newly started work with a recycled ID.
@@ -76,3 +78,57 @@ def test_bulk_delete_validation_and_transaction_rollback(tmp_path, monkeypatch):
         assert (
             c.execute('SELECT COUNT(*) FROM answers WHERE exam_id=?', (ids[0],)).fetchone()[0] == 27
         )
+
+
+def test_local_draft_expiry_uses_server_completion(tmp_path, monkeypatch):
+    app, teacher, student, headers = setup(tmp_path, monkeypatch)
+    work = seed_history(app, student, headers, count=1)
+    now = app.time.time()
+    monkeypatch.setattr(app.time, 'time', lambda: now)
+
+    def expired(finished, deadline, paused=None):
+        with app.db() as c:
+            c.execute(
+                'UPDATE exams SET finished=?,deadline=?,paused_remaining=? WHERE id=?',
+                (finished, deadline, paused, work['id']),
+            )
+        return student.get('/api/my-exams').json()['exams'][0]['local_drafts_expired']
+
+    boundary = now - 16 * 86400
+    assert not expired(boundary + 1, boundary)
+    assert expired(boundary, boundary)
+    assert expired(None, boundary)
+    assert not expired(None, boundary, 10)
+    assert not expired(None, now + 60)
+    assert not expired(None, -1)
+
+
+def test_locked_deleted_attachment_is_retried(tmp_path, monkeypatch):
+    app, teacher, student, headers = setup(tmp_path, monkeypatch)
+    work = seed_history(app, student, headers, count=1)
+    attachment = student.post(
+        f'/api/upload?pool=1&exam_id={work["id"]}',
+        files={'file': ('answer.py', b'print(2)')},
+        headers=headers,
+    ).json()['id']
+    locked = tmp_path / 'files' / attachment
+    unlink = Path.unlink
+
+    def reject_lock(path, *args, **kwargs):
+        if path == locked:
+            raise PermissionError('Вложение открыто')
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'unlink', reject_lock)
+        result = teacher.post(
+            '/api/admin/exams/bulk-delete', json={'exam_ids': [work['id']]}, headers=headers
+        ).json()
+        assert result['cleanup_failed'] == 1
+        assert locked.exists()
+    with app.db() as c:
+        assert c.execute('SELECT id FROM pending_file_cleanup').fetchone()[0] == attachment
+    assert app.cleanup_files([]) == 0
+    assert not locked.exists()
+    with app.db() as c:
+        assert not c.execute('SELECT id FROM pending_file_cleanup').fetchone()

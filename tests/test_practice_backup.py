@@ -53,6 +53,11 @@ def test_backup_restore(tmp_path, monkeypatch):
         ).status_code
         == 400
     )
+    preview = teacher.post(
+        '/api/admin/restore?preview=true', files={'file': ('backup.zip', archive)}, headers=h
+    )
+    assert preview.json() == {'ok': True, 'students': 1, 'exams': 0, 'files': 0}
+    assert not (tmp_path / 'restore-pending.zip').exists()
     response = teacher.post(
         '/api/admin/restore', files={'file': ('backup.zip', archive)}, headers=h
     )

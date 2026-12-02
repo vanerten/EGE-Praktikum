@@ -95,6 +95,8 @@ def report(
     include_running=False,
     mode='exam',
     include_details=True,
+    class_name=None,
+    subgroup=None,
 ):
     """Рассчитать матрицу и статистику на одном наборе выбранных работ.
 
@@ -102,6 +104,12 @@ def report(
     не получает. Чтение ответов выполняется пакетами, а не по каждой строке.
     """
     condition, parameters = _report_filter(session_id, day, include_running, mode, now)
+    if class_name is not None or subgroup is not None:
+        connection.create_function('casefold', 1, lambda value: (value or '').casefold())
+        for column, value in (('class_name', class_name), ('subgroup', subgroup)):
+            if value is not None:
+                condition += f' AND casefold(u.{column})=?'
+                parameters.append(value.strip().casefold())
     query = f"""
         SELECT e.*, u.name, s.title AS session_title
         FROM exams e

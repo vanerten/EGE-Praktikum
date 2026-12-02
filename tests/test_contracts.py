@@ -23,6 +23,7 @@ def test_student_response_and_export_contract(tmp_path, monkeypatch):
         'sessions',
         'assignments',
         'exam_open',
+        'deleted_exam_ids',
     }
     student.post('/api/start', json={}, headers=headers)
     exam = student.get('/api/exam').json()

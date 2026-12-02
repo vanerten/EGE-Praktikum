@@ -5,6 +5,20 @@ function writeToolValue(key,value){try{localStorage.setItem(key,JSON.stringify(v
 function readDraft(eid,pool){const v=readToolValue(toolKey('draft',eid)+':'+pool,null);return v&&v.exam_id===eid&&typeof v.text==='string'?v:null}
 function storeDraft(pool,payload,rev){if(!me?.id)return;const a=examData?.exam?.id===payload.exam_id?examData.answers.find(a=>a.pool===pool):null;const saved=writeToolValue(toolKey('draft',payload.exam_id)+':'+pool,{...payload,rev,base_revision:payload.base_revision??a?.answer_revision??0,task_id:a?.task_id??payload.task_id,updated_at:Date.now()});toolsStatus();return saved}
 function removeDraft(eid,pool,rev){const draft=readDraft(eid,pool);if(draft&&(rev===undefined||draft.rev===rev))try{localStorage.removeItem(toolKey('draft',eid)+':'+pool)}catch{}}
+function cleanLocalWorkData(exams,deletedIds=[]){
+ const expired=new Set(exams.filter(exam=>exam.local_drafts_expired).map(exam=>exam.id));
+ const deleted=new Set(deletedIds);
+ if(!expired.size&&!deleted.size)return;
+ const prefix=new RegExp('^ege-(draft|notes|flags):'+me.id+':(\\d+)(?::\\d+)?$');
+ try{
+  for(let index=localStorage.length-1;index>=0;index--){
+   const key=localStorage.key(index),match=prefix.exec(key);
+   if(!match)continue;
+   const id=Number(match[2]);
+   if(deleted.has(id)||(match[1]!=='flags'&&expired.has(id)))localStorage.removeItem(key);
+  }
+ }catch{}
+}
 function toolsConnection(ok){toolsConnected=ok;toolsStatus()}
 function toolsStatus(){
  if(typeof backgroundShowStatus==='function')backgroundShowStatus();
@@ -20,7 +34,7 @@ function toolsStatus(){
  if(target.textContent!==text)target.textContent=text;
  target.className='connection-status '+(toolsConnected&&!toolsStorageError&&!paused?'connected':'disconnected');
 }
-function restoreLocalDrafts(){for(const a of examData.answers){const cached=readDraft(examData.exam.id,a.pool);if(!cached||cached.task_id!==a.task_id)continue;version=Math.max(version,cached.rev||0);if(cached.request_id&&cached.request_id===a.last_request_id){removeDraft(examData.exam.id,a.pool);continue}if(examData.exam.closed||cached.base_revision!==(a.answer_revision||0))continue;for(const field of ['text','scratch_code','stdin','program_output'])if(typeof cached[field]==='string')a[field]=cached[field];a.savedAnswer=false;dirty.set(a.pool,{text:a.text,scratch_code:a.scratch_code||'',stdin:a.stdin||'',program_output:a.program_output||'',exam_id:examData.exam.id,base_revision:a.answer_revision||0,request_id:cached.request_id,rev:cached.rev||++version})}}
+function restoreLocalDrafts(){for(const a of examData.answers){const cached=readDraft(examData.exam.id,a.pool);if(!cached||cached.task_id!==a.task_id)continue;version=Math.max(version,cached.rev||0);if(cached.request_id&&cached.request_id===a.last_request_id){removeDraft(examData.exam.id,a.pool);continue}if(examData.exam.closed||cached.base_revision!==(a.answer_revision||0))continue;for(const field of ['text','scratch_code','stdin','program_output'])if(typeof cached[field]==='string')a[field]=cached[field];a.savedAnswer=false;dirty.set(a.pool,{text:a.text,scratch_code:a.scratch_code||'',stdin:a.stdin||'',program_output:a.program_output||'',exam_id:examData.exam.id,base_revision:a.answer_revision||0,request_id:cached.request_id,rev:cached.rev||++version,local_saved:true})}}
 function toolsDownload(filename,text,type='text/plain;charset=utf-8'){const blob=new Blob([text],{type}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function pendingAnswerDrafts(){
  const eid=examData.exam.id;
@@ -37,6 +51,11 @@ function downloadPendingDrafts(){
 function applyStudentPreferences(){const p=readToolValue('ege-preferences:'+me?.id,{}),rootStyle=document.documentElement.style;rootStyle.setProperty('--condition-font',Math.max(14,Math.min(32,Number(p.condition)||18))+'px');rootStyle.setProperty('--code-font',Math.max(12,Math.min(28,Number(p.code)||15))+'px');rootStyle.setProperty('--dock-top',Math.max(25,Math.min(85,Number(p.split)||70))+'dvh')}
 function bindStudentTools(){
  applyStudentPreferences();toolsStatus();const a=examData.answers.find(a=>a.pool===current),eid=examData.exam.id;
+ const emergency=document.querySelector('#emergency-draft-download');
+ if(emergency){
+  emergency.hidden=![...dirty.values()].some(value=>value.local_saved===false);
+  emergency.onclick=downloadPendingDrafts;
+ }
  const prefs=readToolValue('ege-preferences:'+me.id,{});
  for(const [id,key,initial] of [['#condition-font','condition',18],['#code-font','code',15]]){const input=document.querySelector(id);input.value=prefs[key]||initial;input.oninput=()=>{const p=readToolValue('ege-preferences:'+me.id,{});p[key]=Number(input.value);writeToolValue('ege-preferences:'+me.id,p);applyStudentPreferences()}}
  const flags=readToolValue(toolKey('flags',eid),{});for(const answer of examData.answers)if(Object.hasOwn(flags,answer.pool))answer.flagged=flags[answer.pool];
@@ -46,7 +65,7 @@ function bindStudentTools(){
  document.querySelector('#download-drafts').onclick=downloadPendingDrafts;
  const cached=readDraft(eid,a.pool),box=document.querySelector('#local-draft-actions');box.hidden=!cached;
  if(cached){document.querySelector('#local-draft-warning').textContent=examData.exam.closed?'В браузере остался неотправленный черновик. Работа закрыта: скачайте его и обратитесь к учителю.':cached.base_revision!==(a.answer_revision||0)?'На сервере ответ изменён в другом окне. Локальный черновик не заменяет его автоматически.':'Есть локальный черновик, ожидающий отправки.';
- document.querySelector('#apply-local-draft').hidden=examData.exam.closed;document.querySelector('#apply-local-draft').onclick=async()=>{if(!confirm('Использовать локальный черновик вместо текущего ответа на сервере?'))return;for(const field of ['text','scratch_code','stdin','program_output'])if(typeof cached[field]==='string')a[field]=cached[field];const rev=++version,payload={text:a.text,scratch_code:a.scratch_code||'',stdin:a.stdin||'',program_output:a.program_output||'',exam_id:eid,base_revision:a.answer_revision||0,request_id:Date.now()+'-'+Math.random()};dirty.set(a.pool,{...payload,rev});storeDraft(a.pool,payload,rev);renderExam();try{await flush()}catch(error){notice(error.message)}};
+ document.querySelector('#apply-local-draft').hidden=examData.exam.closed;document.querySelector('#apply-local-draft').onclick=async()=>{if(!confirm('Использовать локальный черновик вместо текущего ответа на сервере?'))return;for(const field of ['text','scratch_code','stdin','program_output'])if(typeof cached[field]==='string')a[field]=cached[field];const rev=++version,payload={text:a.text,scratch_code:a.scratch_code||'',stdin:a.stdin||'',program_output:a.program_output||'',exam_id:eid,base_revision:a.answer_revision||0,request_id:Date.now()+'-'+Math.random()};dirty.set(a.pool,{...payload,rev,local_saved:storeDraft(a.pool,payload,rev)===true});renderExam();try{await flush()}catch(error){notice(error.message)}};
  document.querySelector('#discard-local-draft').onclick=run(async()=>{if(!confirm('Удалить локальный черновик этого задания и загрузить ответ с сервера?'))return;removeDraft(eid,a.pool);dirty.delete(a.pool);await student(eid)});}
  bindDockDivider();
 }

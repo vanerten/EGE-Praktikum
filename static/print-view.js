@@ -15,7 +15,7 @@ if(printData.kind==='report'){
    content+='<div class="condition">'+formatCondition(task.body)+'</div>';
    for(const file of task.files||[])content+=file.image_type?`<figure><img src="/api/files/${encodeURIComponent(file.id)}?inline=true" alt="${printEscape(file.name)}"><figcaption>${printEscape(file.name)}</figcaption></figure>`:`<p class="data-file">Файл данных: <a href="/api/files/${encodeURIComponent(file.id)}">${printEscape(file.name)}</a></p>`;
   }else if(printData.kind==='reference'){
-   content+='<pre class="reference">'+printEscape(task.reference.length?task.reference.join('\n---\n'):'Эталон не задан — ручная проверка')+'</pre>';
+   content+=formatAnswerReferences(task,task.reference.length?task.reference:['Эталон не задан — ручная проверка'],printEscape);
   }else if(task.answer_rows&&task.answer_cols){
    content+='<table class="answer-grid" aria-label="Таблица ответа">'+Array.from({length:task.answer_rows},()=>'<tr>'+Array.from({length:task.answer_cols},()=>'<td>&nbsp;</td>').join('')+'</tr>').join('')+'</table>';
   }else content+=task.kind==='code'?'<div class="code-space" aria-label="Место для программы"></div>':'<div class="answer-line">Ответ: __________________________________________________</div>';

@@ -6,6 +6,7 @@ import tempfile
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from backups import create_backup, validate_backup, list_backups
 
@@ -42,10 +43,12 @@ def build_backup_router(data_directory: Path, authenticate: Callable) -> APIRout
         return FileResponse(archive, filename=name, media_type='application/zip')
 
     @router.post('/restore')
-    async def schedule_restore(request: Request, file: UploadFile = File(...)):
+    async def schedule_restore(
+        request: Request, file: UploadFile = File(...), preview: bool = False
+    ):
         authenticate(request, True)
         pending = data_directory / 'restore-pending.zip'
-        if pending.exists():
+        if not preview and pending.exists():
             raise HTTPException(409, 'Восстановление уже запланировано. Перезапустите сервер')
 
         with tempfile.TemporaryDirectory(dir=data_directory) as temporary:
@@ -59,11 +62,15 @@ def build_backup_router(data_directory: Path, authenticate: Callable) -> APIRout
                         raise HTTPException(400, 'Архив больше 1 ГБ')
                     output.write(chunk)
             try:
-                validate_backup(archive, folder / 'validated')
+                counts = await run_in_threadpool(
+                    validate_backup, archive, folder / 'validated', with_counts=preview
+                )
             except Exception:
                 raise HTTPException(
                     400, 'Архив повреждён или не является резервной копией приложения'
                 )
+            if preview:
+                return {'ok': True, **counts}
             if pending.exists():
                 raise HTTPException(409, 'Восстановление уже запланировано. Перезапустите сервер')
             archive.rename(pending)

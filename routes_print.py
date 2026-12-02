@@ -110,6 +110,8 @@ def build_print_router(connect, authenticate, checked_answer, file_info):
         day: str | None = Query(None, max_length=10),
         mode: Literal['exam', 'training'] = 'exam',
         include_running: bool = False,
+        class_name: str | None = Query(None, max_length=40),
+        subgroup: str | None = Query(None, max_length=40),
     ):
         authenticate(request, True)
         if day:
@@ -118,7 +120,16 @@ def build_print_router(connect, authenticate, checked_answer, file_info):
             day_bound(day)
         with connect() as c:
             result = report(
-                c, checked_answer, time.time(), session_id, day, include_running, mode, False
+                c,
+                checked_answer,
+                time.time(),
+                session_id,
+                day,
+                include_running,
+                mode,
+                False,
+                class_name,
+                subgroup,
             )
         rows = [
             {

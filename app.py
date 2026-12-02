@@ -55,7 +55,7 @@ from readiness import check_ready
 from schema import initialize as initialize_schema
 from routes_backup import build_backup_router
 from network_settings import load_port, local_addresses
-from routes_lists import build_lists_router
+from routes_lists import Placement, build_lists_router
 from routes_source_import import build_source_import_router
 from routes_preferences import build_preferences_router
 from routes_print import build_print_router
@@ -71,6 +71,7 @@ maintenance_service = AutoBackupService(DATA)
 
 @asynccontextmanager
 async def lifespan(application):
+    await asyncio.to_thread(cleanup_files, [])
     maintenance_service.start()
     try:
         yield
@@ -345,7 +346,15 @@ app.include_router(build_work_actions_router(db, user))
 app.include_router(build_feedback_router(db, user, checked_answer, issue_variant_code))
 
 
-app.include_router(build_variant_router(db, user, issue_variant_code))
+app.include_router(
+    build_variant_router(
+        db,
+        user,
+        issue_variant_code,
+        lambda c, tid: remove_unused_task_files(c, tid),
+        lambda files: cleanup_files(files),
+    )
+)
 
 
 @app.post('/api/login')
@@ -540,6 +549,18 @@ def readiness(request: Request, variant_id: int | None = None, task_id: int | No
         return check_ready(c, DATA, tasks, scope, practice)
 
 
+@app.get('/api/admin/readiness/variants')
+def readiness_variants(request: Request):
+    user(request, True)
+    with db() as c:
+        return [
+            dict(row)
+            for row in c.execute(
+                'SELECT id,title,variant_code FROM fixed_variants WHERE deleted=0 ORDER BY id DESC'
+            )
+        ]
+
+
 @app.get('/api/admin/preview')
 def preview(request: Request, variant_id: int | None = None, task_id: int | None = None):
     user(request, True)
@@ -581,7 +602,16 @@ def preview(request: Request, variant_id: int | None = None, task_id: int | None
         return {'title': title, 'tasks': tasks, 'files': files}
 
 
-def analytics_data(request, session_id, day, include_running, mode, include_details=False):
+def analytics_data(
+    request,
+    session_id,
+    day,
+    include_running,
+    mode,
+    include_details=False,
+    class_name=None,
+    subgroup=None,
+):
     user(request, True)
     if mode not in ('exam', 'training'):
         raise HTTPException(400, 'Неизвестный режим')
@@ -597,7 +627,16 @@ def analytics_data(request, session_id, day, include_running, mode, include_deta
         ):
             raise HTTPException(404, 'Сессия не найдена')
         return analytics_report(
-            c, checked_answer, time.time(), session_id, day, include_running, mode, include_details
+            c,
+            checked_answer,
+            time.time(),
+            session_id,
+            day,
+            include_running,
+            mode,
+            include_details,
+            class_name,
+            subgroup,
         )
 
 
@@ -608,8 +647,12 @@ def analytics(
     day: str | None = None,
     include_running: bool = False,
     mode: str = 'exam',
+    class_name: Placement = None,
+    subgroup: Placement = None,
 ):
-    return analytics_data(request, session_id, day, include_running, mode)
+    return analytics_data(
+        request, session_id, day, include_running, mode, class_name=class_name, subgroup=subgroup
+    )
 
 
 @app.get('/api/admin/analytics/export')
@@ -620,11 +663,20 @@ def export_analytics(
     day: str | None = None,
     include_running: bool = False,
     mode: str = 'exam',
+    class_name: Placement = None,
+    subgroup: Placement = None,
 ):
     if kind not in ('matrix', 'details', 'statistics'):
         raise HTTPException(400, 'Неизвестный вид ведомости')
     data = analytics_data(
-        request, session_id, day, include_running, mode, include_details=kind == 'details'
+        request,
+        session_id,
+        day,
+        include_running,
+        mode,
+        include_details=kind == 'details',
+        class_name=class_name,
+        subgroup=subgroup,
     )
     return Response(
         csv_report(data, kind),
@@ -881,6 +933,8 @@ def my_exams(request: Request):
             e = dict(row)
             session = {'status': e.pop('session_status'), 'ends_at': e.pop('session_ends_at')}
             e['closed'] = exam_closed(e, now)
+            ended_at = e['finished'] or (e['deadline'] if e['closed'] else None)
+            e['local_drafts_expired'] = bool(ended_at and now - ended_at >= 16 * 86400)
             e['status'] = (
                 'Разрешено продолжить'
                 if not e['closed'] and e['paused_remaining'] is None and e['resume_count']
@@ -931,11 +985,19 @@ def my_exams(request: Request):
             session['available'] = (
                 session['status'] == 'running' and session['starts_at'] <= now < session['ends_at']
             )
+        deleted_exam_ids = [
+            row[0]
+            for row in c.execute(
+                'SELECT id FROM deleted_exams WHERE user_id=? OR user_id IS NULL ORDER BY id',
+                (u['id'],),
+            )
+        ]
     return {
         'exams': result,
         'sessions': sessions,
         'assignments': assignments,
         'exam_open': bool(settings['exam_open']),
+        'deleted_exam_ids': deleted_exam_ids,
     }
 
 
@@ -1288,16 +1350,20 @@ def replace_student_code(uid: int, request: Request):
 
 
 def remove_exam(c, eid):
+    c.execute(
+        'INSERT INTO deleted_exams(id,user_id) SELECT id,user_id FROM exams WHERE id=?', (eid,)
+    )
     c.execute('DELETE FROM exam_notes WHERE exam_id=?', (eid,))
+    c.execute('DELETE FROM feedback_practice_requests WHERE exam_id=?', (eid,))
     tasks = [
         r[0] for r in c.execute('SELECT DISTINCT task_id FROM answers WHERE exam_id=?', (eid,))
     ]
     files = [r[0] for r in c.execute('SELECT id FROM files WHERE exam_id=?', (eid,))]
+    c.executemany('INSERT OR IGNORE INTO pending_file_cleanup VALUES(?)', [(fid,) for fid in files])
     c.execute('DELETE FROM files WHERE exam_id=?', (eid,))
     c.execute('DELETE FROM answers WHERE exam_id=?', (eid,))
     c.execute('UPDATE variant_assignments SET exam_id=NULL WHERE exam_id=?', (eid,))
     c.execute('DELETE FROM exams WHERE id=?', (eid,))
-    c.execute('INSERT INTO deleted_exams VALUES(?)', (eid,))
     for tid in tasks:
         if c.execute('SELECT 1 FROM tasks WHERE id=? AND deleted=1', (tid,)).fetchone():
             files.extend(remove_unused_task_files(c, tid))
@@ -1305,11 +1371,17 @@ def remove_exam(c, eid):
 
 
 def remove_unused_task_files(c, tid):
+    if not c.execute('SELECT 1 FROM tasks WHERE id=? AND deleted=1', (tid,)).fetchone():
+        return []
     if c.execute('SELECT 1 FROM answers WHERE task_id=?', (tid,)).fetchone():
         return []
-    if c.execute('SELECT 1 FROM fixed_variant_tasks WHERE task_id=?', (tid,)).fetchone():
+    if c.execute(
+        'SELECT 1 FROM fixed_variant_tasks f JOIN fixed_variants v ON v.id=f.variant_id WHERE f.task_id=? AND v.deleted=0',
+        (tid,),
+    ).fetchone():
         return []
     files = [r[0] for r in c.execute('SELECT id FROM files WHERE task_id=?', (tid,))]
+    c.executemany('INSERT OR IGNORE INTO pending_file_cleanup VALUES(?)', [(fid,) for fid in files])
     c.execute('DELETE FROM files WHERE task_id=?', (tid,))
     return files
 
@@ -1317,11 +1389,26 @@ def remove_unused_task_files(c, tid):
 def cleanup_files(files):
     failed = 0
     with BACKUP_LOCK:
-        for fid in files:
+        with db() as c:
+            pending_files = [
+                row[0]
+                for row in c.execute(
+                    'SELECT p.id FROM pending_file_cleanup p WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id=p.id) LIMIT 200'
+                )
+            ]
+        removed = []
+        for fid in dict.fromkeys([*files, *pending_files]):
+            if Path(fid).name != fid or fid in ('', '.', '..'):
+                failed += fid in files
+                continue
             try:
                 (DATA / 'files' / fid).unlink(missing_ok=True)
+                removed.append((fid,))
             except OSError:
-                failed += 1
+                failed += fid in files
+        if removed:
+            with db() as c:
+                c.executemany('DELETE FROM pending_file_cleanup WHERE id=?', removed)
     return failed
 
 
@@ -1389,7 +1476,7 @@ async def edit_task(tid: int, request: Request):
             if (
                 task == tuple(old[k] for k in ('pool', 'title', 'body', 'kind', 'expected'))
                 and layout == (old['answer_rows'], old['answer_cols'])
-                and json.loads(rules) == json.loads(validate_rules(dict(old)))
+                and json.loads(rules) == json.loads(validate_rules(dict(old), check_table=False))
                 and metadata == metadata_values(dict(old))
             ):
                 return {'id': tid, 'versioned': False, 'unchanged': True}
@@ -1468,7 +1555,7 @@ def fixed_variants(request: Request):
             v['tasks'] = [
                 dict(t)
                 for t in c.execute(
-                    'SELECT f.pool,t.id,t.title,t.body,t.kind,t.expected FROM fixed_variant_tasks f JOIN tasks t ON t.id=f.task_id WHERE f.variant_id=? ORDER BY (f.pool-1)%27,f.pool',
+                    'SELECT f.pool,t.id,t.title,t.body,t.kind,t.expected,t.answer_rows,t.answer_cols FROM fixed_variant_tasks f JOIN tasks t ON t.id=f.task_id WHERE f.variant_id=? ORDER BY (f.pool-1)%27,f.pool',
                     (v['id'],),
                 )
             ]
@@ -1850,7 +1937,10 @@ def delete_task(tid: int, request: Request):
             raise HTTPException(404, 'Задание не найдено')
         retained = bool(c.execute('SELECT 1 FROM answers WHERE task_id=?', (tid,)).fetchone())
         retained_variant = bool(
-            c.execute('SELECT 1 FROM fixed_variant_tasks WHERE task_id=?', (tid,)).fetchone()
+            c.execute(
+                'SELECT 1 FROM fixed_variant_tasks f JOIN fixed_variants v ON v.id=f.variant_id WHERE f.task_id=? AND v.deleted=0',
+                (tid,),
+            ).fetchone()
         )
         files = remove_unused_task_files(c, tid)
     return {
@@ -1869,11 +1959,12 @@ async def set_expected(tid: int, request: Request):
     if len(expected) > 200000:
         raise HTTPException(400, 'Эталон слишком большой')
     with db() as c:
-        if not c.execute(
-            'UPDATE tasks SET expected=?,revision=revision+1 WHERE id=? AND deleted=0',
-            (expected, tid),
-        ).rowcount:
+        c.execute('BEGIN IMMEDIATE')
+        task = c.execute('SELECT * FROM tasks WHERE id=? AND deleted=0', (tid,)).fetchone()
+        if not task:
             raise HTTPException(404, 'Задание не найдено')
+        validate_rules(dict(task) | {'expected': expected})
+        c.execute('UPDATE tasks SET expected=?,revision=revision+1 WHERE id=?', (expected, tid))
     return {'ok': True}
 
 
@@ -1923,7 +2014,15 @@ def recheck_exam(eid: int, request: Request):
                     break
                 tid = replacement['next_id']
             latest = c.execute(
-                'SELECT expected,grading_rules FROM tasks WHERE id=?', (tid,)
+                """
+                SELECT replacement.expected,replacement.grading_rules
+                FROM tasks original JOIN tasks replacement
+                    ON replacement.answer_rows=original.answer_rows
+                    AND replacement.answer_cols=original.answer_cols
+                    AND replacement.kind=original.kind
+                WHERE original.id=? AND replacement.id=?
+                """,
+                (a['task_id'], tid),
             ).fetchone()
             # Override belongs to this attempt; original condition and task stay fixed.
             if latest:

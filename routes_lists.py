@@ -119,7 +119,10 @@ def build_lists_router(connect, authenticate, checked_answer, exam_closed, file_
             if max_minutes:
                 source += ' AND estimated_minutes<=?'
                 parameters.append(max_minutes)
-            if q.strip():
+            if re.fullmatch(r'#[0-9]+', q.strip()):
+                source += ' AND id=?'
+                parameters.append(q.strip()[1:])
+            elif q.strip():
                 source += ' AND (instr(casefold(title),?)>0 OR CAST(id AS TEXT)=? OR EXISTS(SELECT 1 FROM json_each(tasks.topics) WHERE instr(casefold(value),?)>0))'
                 parameters.extend([q.strip().casefold(), q.strip(), q.strip().casefold()])
             info = pagination(c, source, parameters, page, page_size)

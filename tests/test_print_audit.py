@@ -14,7 +14,7 @@ def test_print_forms_permissions_and_no_reference_in_student_forms(tmp_path, mon
             'pool': 1,
             'title': 'Печатное задание',
             'body': 'A={a_{0}, a_{1}} <script>bad()</script>',
-            'expected': secret,
+            'expected': f'{secret} 2 3 4',
             'answer_rows': 2,
             'answer_cols': 2,
         },

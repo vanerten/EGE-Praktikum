@@ -3,6 +3,7 @@ module.exports=(async()=>{
  const target={innerHTML:'',querySelectorAll:()=>[],prepend(){}};
  const context=vm.createContext({document:{querySelector:()=>target,createElement:()=>({dataset:{}})},window:{addEventListener(){}},formatCondition:text=>text});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/teacher-lists.js'),'utf8'),context);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/condition-format.js'),'utf8'),context);
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/app.js'),'utf8').replace(/boot\(\);\s*$/,''),context);
  const answer={pool:1,title:'Test',body:'Condition',text:'2',score:1,expected:'2',check_result:'correct'};
  let response={answers:[answer],files:[]};context.getResponse=()=>response;

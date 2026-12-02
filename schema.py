@@ -26,7 +26,8 @@ def initialize(
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id), expires REAL);
     CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY,pool INTEGER NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,kind TEXT NOT NULL,expected TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS exams(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),started REAL NOT NULL,deadline REAL NOT NULL,finished REAL);
-    CREATE TABLE IF NOT EXISTS deleted_exams(id INTEGER PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS deleted_exams(id INTEGER PRIMARY KEY,user_id INTEGER);
+    CREATE TABLE IF NOT EXISTS pending_file_cleanup(id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS deleted_users(id INTEGER PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS issued_student_codes(code TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS issued_variant_codes(code TEXT PRIMARY KEY);
@@ -48,9 +49,15 @@ def initialize(
     CREATE INDEX IF NOT EXISTS idx_teacher_audit_created ON teacher_audit(created,id);
     CREATE INDEX IF NOT EXISTS idx_teacher_audit_category ON teacher_audit(category,id);
     CREATE TABLE IF NOT EXISTS feedback_practice_requests(request_id TEXT PRIMARY KEY,teacher_id INTEGER NOT NULL,exam_id INTEGER NOT NULL,digest TEXT NOT NULL,variant_id INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_feedback_practice_requests_exam ON feedback_practice_requests(exam_id);
     CREATE TABLE IF NOT EXISTS automatic_backup_state(id INTEGER PRIMARY KEY CHECK(id=1),state TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS conduct_profiles(id INTEGER PRIMARY KEY,title TEXT NOT NULL,payload TEXT NOT NULL);
     """)
+    if 'user_id' not in [r[1] for r in connection.execute('PRAGMA table_info(deleted_exams)')]:
+        connection.execute('ALTER TABLE deleted_exams ADD COLUMN user_id INTEGER')
+    connection.execute(
+        'CREATE INDEX IF NOT EXISTS idx_deleted_exams_user ON deleted_exams(user_id)'
+    )
     if 'enabled' not in [r[1] for r in connection.execute('PRAGMA table_info(tasks)')]:
         connection.execute('ALTER TABLE tasks ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1')
     if 'deleted' not in [r[1] for r in connection.execute('PRAGMA table_info(tasks)')]:

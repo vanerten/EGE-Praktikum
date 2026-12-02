@@ -8,6 +8,19 @@ function variantDuration(form){return form.elements.untimed?.checked?0:Number(fo
 // Independent pages and filters. Detached panels retain unsaved forms.
 let teacherReady=false,teacherGeneration=0,studentListGeneration=0;
 const teacherLists={bank:{page:1,page_size:20,q:'',pool:0,topic:'',difficulty:'',max_minutes:0},works:{page:1,page_size:20,q:'',day:'',archive:'active',class_filter:'*',subgroup_filter:'*',manual_review:false},students:{page:1,page_size:20,q:'',class_filter:'*',subgroup_filter:'*',order:'surname-asc',archive:'active'},history:{page:1,page_size:20}};
+const rememberedWorkFilters=['q','day','archive','class_filter','subgroup_filter','manual_review'];
+try{
+ const saved=JSON.parse(sessionStorage.getItem('ege-work-filters')||'{}');
+ for(const key of rememberedWorkFilters){
+  if(typeof saved[key]===typeof teacherLists.works[key])teacherLists.works[key]=saved[key];
+ }
+}catch{}
+function rememberWorkFilters(){
+ try{
+  sessionStorage.setItem('ege-work-filters',JSON.stringify(
+   Object.fromEntries(rememberedWorkFilters.map(key=>[key,teacherLists.works[key]]))));
+ }catch{}
+}
 const teacherExpanded=new Map();
 const selectedWorks=new Map();
 async function showClassroomConnection(){
@@ -101,7 +114,10 @@ async function openInlineWork(button){
  finally{buttons.forEach(([item,disabled])=>item.disabled=disabled);collapse.disabled=false}
 }
 function bindReviewQueue(target,result){
- if(!teacherLists.works.manual_review||!result.closed)return;
+ if(!result.closed)return;
+ const inQueue=teacherLists.works.manual_review;
+ const count=target.querySelectorAll('[data-pending-grade]').length;
+ if(!inQueue&&!count)return;
  function focusPending(){
   const unanswered=target.querySelector('[data-pending-grade]');
   if(!unanswered)return false;
@@ -112,10 +128,11 @@ function bindReviewQueue(target,result){
  const next=document.createElement('button');
  next.type='button';
  next.className='secondary';
- next.textContent='Следующий непроверенный ответ';
+ next.textContent=inQueue?'Следующий непроверенный ответ':'К непроверенным ответам ('+count+')';
  next.onclick=run(async()=>{
   ensureSavedFeedback(target);
   if(focusPending())return;
+  if(!inQueue)return;
   next.disabled=true;
   try{
    teacherLists.works.page=1;
@@ -126,7 +143,7 @@ function bindReviewQueue(target,result){
   }finally{next.disabled=false}
  });
  target.prepend(next);
- if(!focusPending())next.focus();
+ if(inQueue&&!focusPending())next.focus();
 }
 function openWorkTimeDialog(exam){
  const dialog=contentDialog('Добавить время'),body=dialog.querySelector('#content-dialog-body');
@@ -368,9 +385,9 @@ function finishTeacherPage(data,retained){
  }
  if(data.examPage){
   const panel=document.querySelector('#works-list-controls'),state=teacherLists.works,filter=document.createElement('div');document.querySelector('#exams-sort').closest('label').before(filter);
-  bindListSearch(filter,state,'Фамилия, имя или номер работы',`<label>Дата начала (Москва)<input name="day" type="date" value="${esc(state.day)}"></label>${archiveOptions(state.archive)}${placementFilters(data.examPage,state)}<label><input type="checkbox" name="manual_review" ${state.manual_review?'checked':''}> Требуют ручной проверки</label>`,()=>teacher(true));if(data.examPage.total){pager(filter,data.examPage,state,()=>teacher(true));pager(panel,data.examPage,state,()=>teacher(true))}bindBulkWorkActions(data.exams,filter);
+  bindListSearch(filter,state,'Фамилия, имя или номер работы',`<label>Дата начала (Москва)<input name="day" type="date" value="${esc(state.day)}"></label>${archiveOptions(state.archive)}${placementFilters(data.examPage,state)}<label><input type="checkbox" name="manual_review" ${state.manual_review?'checked':''}> Требуют ручной проверки</label>`,()=>{rememberWorkFilters();return teacher(true)});if(data.examPage.total){pager(filter,data.examPage,state,()=>teacher(true));pager(panel,data.examPage,state,()=>teacher(true))}bindBulkWorkActions(data.exams,filter);
  }
- const analytics=document.querySelector('#analytics-section');analytics.ontoggle=run(async()=>{if(analytics.open&&!analytics.dataset.loaded){await renderAnalyticsControls();analytics.dataset.loaded='true'}});
+ const analytics=document.querySelector('#analytics-section');analytics.ontoggle=run(async()=>{if(analytics.open&&!analytics.dataset.loaded){await renderAnalyticsControls(data.examPage);analytics.dataset.loaded='true'}});
  const sessions=document.querySelector('#exam-sessions-section');
  let sessionsLoading;
  async function loadSessions(){
@@ -383,8 +400,17 @@ function finishTeacherPage(data,retained){
  if(probnik)probnik.onclick=run(async()=>{
   sessions.open=true;
   await loadSessions();
-  document.querySelector('#create-session-section').open=true;
-  document.querySelector('#create-exam-session [name=title]').focus();
+  const form=document.querySelector('#create-exam-session'),home=form.parentElement;
+  const dialog=document.createElement('dialog');
+  dialog.className='student-work-dialog probnik-dialog';
+  dialog.setAttribute('aria-labelledby','probnik-title');
+  dialog.innerHTML='<header class="student-work-dialog-header"><h2 id="probnik-title">Провести пробник</h2><button type="button" class="secondary">Закрыть</button></header><div class="student-work-dialog-content"></div>';
+  dialog.querySelector('button').onclick=()=>dialog.close();
+  dialog.querySelector('.student-work-dialog-content').append(form);
+  home.after(dialog);
+  dialog.onclose=()=>{home.append(form);dialog.remove();probnik.focus()};
+  dialog.showModal();
+  form.querySelector('[name=title]').focus();
  });
  bindTaskChoices(active);bindSourceImport(active);if(teacherSection==='settings')bindSettingsDirtyState();
  for(const detail of active.querySelectorAll('details'))if(teacherExpanded.get(active.id)?.has(detailKey(detail)))detail.open=true;

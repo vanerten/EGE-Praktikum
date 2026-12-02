@@ -29,6 +29,7 @@ def test_edit_unused_variant_and_retire(tmp_path, monkeypatch):
         edited.json()['id'] == created['id']
         and edited.json()['variant_code'] == created['variant_code']
     )
+
     assert teacher.put(endpoint, json=values, headers=h).status_code == 409
     current = teacher.get('/api/admin/fixed-variants').json()['variants'][0]
     assert (
@@ -44,6 +45,29 @@ def test_edit_unused_variant_and_retire(tmp_path, monkeypatch):
         ).status_code
         == 404
     )
+
+
+def test_deleted_task_attachment_released_with_last_variant(tmp_path, monkeypatch):
+    app, teacher, _, headers = setup(tmp_path, monkeypatch)
+    created = variant(teacher, headers)
+    row = teacher.get('/api/admin/fixed-variants').json()['variants'][0]
+    task = row['tasks'][0]['id']
+    attachment = teacher.post(
+        f'/api/upload?task_id={task}', files={'file': ('data.txt', b'2')}, headers=headers
+    ).json()['id']
+    file_path = tmp_path / 'files' / attachment
+    assert teacher.delete(f'/api/admin/tasks/{task}', headers=headers).status_code == 200
+    assert file_path.exists()
+    response = teacher.request(
+        'DELETE',
+        f'/api/admin/fixed-variants/{created["id"]}',
+        json={'revision': row['revision']},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert not file_path.exists()
+    with app.db() as c:
+        assert not c.execute('SELECT 1 FROM files WHERE id=?', (attachment,)).fetchone()
 
 
 def test_edit_used_creates_revision_and_delete_keeps_work(tmp_path, monkeypatch):

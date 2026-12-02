@@ -78,7 +78,7 @@ def _create_backup(data, automatic):
     return completed
 
 
-def validate_backup(path, stage):
+def validate_backup(path, stage, *, with_counts=False):
     stage = Path(stage)
     with zipfile.ZipFile(path) as archive:
         infos = archive.infolist()
@@ -122,9 +122,22 @@ def validate_backup(path, stage):
                 or not (stage / 'files' / fid).is_file()
             ):
                 raise ValueError('В архиве отсутствует вложение')
+        counts = {}
+        if with_counts:
+            has_exams = db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='exams'"
+            ).fetchone()
+            counts = {
+                'students': db.execute(
+                    "SELECT COUNT(*) FROM users WHERE role='student'"
+                ).fetchone()[0],
+                'exams': db.execute('SELECT COUNT(*) FROM exams').fetchone()[0] if has_exams else 0,
+                'files': db.execute('SELECT COUNT(*) FROM files').fetchone()[0],
+            }
     finally:
         db.close()
     (stage / 'files').mkdir(exist_ok=True)
+    return counts
 
 
 def restore_pending(data):

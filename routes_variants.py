@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from practice import practice_slots, validate_practice_links
 
 
-def build_variant_router(connect, authenticate, issue_code):
+def build_variant_router(connect, authenticate, issue_code, remove_unused_files, cleanup_files):
     router = APIRouter(prefix='/api/admin/fixed-variants', tags=['Редактирование вариантов'])
 
     def current(c, vid, values):
@@ -20,6 +20,7 @@ def build_variant_router(connect, authenticate, issue_code):
     @router.put('/{vid}')
     def edit(request: Request, vid: int, values: dict):
         authenticate(request, True)
+        files = []
         with connect() as c:
             c.execute('BEGIN IMMEDIATE')
             old = current(c, vid, values)
@@ -118,11 +119,18 @@ def build_variant_router(connect, authenticate, issue_code):
                 'INSERT INTO fixed_variant_tasks VALUES(?,?,?)',
                 [(target, pool, tid) for pool, tid in sorted(selected.items())],
             )
-        return {'id': target, 'variant_code': code, 'versioned': bool(protected)}
+            if not protected:
+                for tid in set(previous.values()) - set(selected.values()):
+                    files.extend(remove_unused_files(c, tid))
+        result = {'id': target, 'variant_code': code, 'versioned': bool(protected)}
+        if files:
+            result['cleanup_failed'] = cleanup_files(files)
+        return result
 
     @router.delete('/{vid}')
     def delete(request: Request, vid: int, values: dict):
         authenticate(request, True)
+        files = []
         with connect() as c:
             c.execute('BEGIN IMMEDIATE')
             current(c, vid, values)
@@ -137,6 +145,10 @@ def build_variant_router(connect, authenticate, issue_code):
             c.execute(
                 'DELETE FROM variant_assignments WHERE variant_id=? AND exam_id IS NULL', (vid,)
             )
-        return {'ok': True}
+            for row in c.execute(
+                'SELECT task_id FROM fixed_variant_tasks WHERE variant_id=?', (vid,)
+            ):
+                files.extend(remove_unused_files(c, row['task_id']))
+        return {'ok': True, **({'cleanup_failed': cleanup_files(files)} if files else {})}
 
     return router

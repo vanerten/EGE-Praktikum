@@ -99,6 +99,9 @@ a{color:var(--link);text-underline-offset:3px}
 :where(button,a,input,textarea,select,summary,[role=separator]):focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 summary{border-radius:7px;font-weight:500}summary:hover{background:var(--surface-control)}summary::marker{color:var(--muted)}
 fieldset{border-color:var(--border)}legend{color:var(--muted);padding:0 8px}hr{border:0;border-top:1px solid var(--border);margin:24px 0}
+[data-reference-text][hidden],[data-reference-grid][hidden]{display:none}
+[data-reference-grid]{min-width:0;margin:0 0 12px}
+[data-reference-grid] input{min-width:4rem;margin:0}
 pre{border-radius:8px;border:1px solid var(--border);color:var(--text)}
 thead{background:var(--surface-raised)}th{font-weight:600;color:var(--text)}tbody tr:hover>td:not([class^=analytics-]){background:#ffffff06}
 .admin-tabs{background:var(--surface-inset);border:1px solid var(--border);border-radius:9px;padding:5px;gap:5px}
@@ -256,3 +259,21 @@ body.python-docked.notes-docked .python-window .python-window-header{padding:6px
 .work-time-dialog{width:min(520px,calc(100vw - 32px))}
 [data-work-results]>td{padding:18px;background:var(--surface-inset)}[data-work-results] #results{white-space:normal}
 .work-result-tools{display:flex;justify-content:flex-end;margin-bottom:10px}
+
+/* When Python is docked, keep the current task and answer beside the editor. */
+body.python-docked .columns.exam-layout{grid-template-columns:minmax(0,1fr);gap:10px}
+body.python-docked .exam-navigation{position:sticky;top:0;z-index:2;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px;margin-bottom:0}
+body.python-docked .exam-navigation .exam-work-meta{display:none}
+body.python-docked .exam-navigation .exam-font-size summary{padding:6px;font-size:13px}
+body.python-docked .exam-navigation #connection-status{order:1;flex-basis:100%;margin:0;padding:5px 8px}
+body.python-docked .exam-navigation .timer{font-size:20px;margin:0 4px;font-variant-numeric:tabular-nums}
+body.python-docked .exam-navigation #compact-save-status{display:block;font-size:12px;color:var(--muted)}
+body.python-docked .exam-navigation button{margin:0;padding:6px 8px}
+body.python-docked .exam-navigation #toggle-exam-pools{display:inline-block}
+body.python-docked .exam-navigation .exam-pools{display:none;order:2;flex-basis:100%}
+body.python-docked .exam-navigation .exam-pools.expanded{display:block}
+.work-more summary{padding:7px 10px;white-space:nowrap}
+.work-more[open] button{display:block;margin:4px 0}
+.probnik-dialog fieldset{margin-block:12px;padding:12px}
+.result-publication{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.result-publication p{margin:4px 0}

@@ -22,6 +22,85 @@ pytestmark = [
 ]
 
 
+def test_teacher_edits_table_reference(page, browser_context, browser_server):
+    assert browser_context.request.post(
+        browser_server + '/api/login', data={'login': 'teacher', 'password': TEACHER_PASSWORD}
+    ).ok
+    page.reload()
+    page.get_by_role('button', name='Проверить перед уроком').click()
+    preflight = page.get_by_role('dialog', name='Проверить перед уроком')
+    expect(preflight).to_contain_text('Последняя резервная копия')
+    preflight.get_by_role('button', name='Проверить задания и вложения').click()
+    expect(preflight).to_contain_text('Заданий:')
+    preflight.get_by_role('button', name='Закрыть').click()
+    page.get_by_role('tab', name='Варианты', exact=True).click()
+    page.get_by_text('Добавить задание', exact=True).click()
+    form = page.locator('#task')
+    form.locator('[name=pool]').fill('2')
+    form.locator('[name=title]').fill('Эталон из двух ячеек')
+    form.locator('[name=body]').fill('Заполните таблицу.')
+    form.locator('[name=answer_rows]').fill('1')
+    form.locator('[name=answer_cols]').fill('2')
+    cells = form.locator('[data-reference-grid] input')
+    expect(cells).to_have_count(2)
+    cells.nth(0).evaluate(
+        """cell => {
+            const clipboardData=new DataTransfer();
+            clipboardData.setData('text/plain','12\t34');
+            cell.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,clipboardData}));
+        }"""
+    )
+    expect(cells.nth(1)).to_have_value('34')
+    form.get_by_role('button', name='Добавить', exact=True).click()
+    expect(page.locator('#message')).to_contain_text('Задание')
+    task = next(
+        task
+        for task in browser_context.request.get(browser_server + '/api/admin').json()['tasks']
+        if task['title'] == 'Эталон из двух ячеек'
+    )
+    assert task['expected'].split() == ['12', '34']
+    headers = {'X-Requested-With': 'EGE'}
+    try:
+        assert (
+            browser_context.request.put(
+                f'{browser_server}/api/admin/tasks/{task["id"]}/expected',
+                data={'expected': '12 34 56'},
+                headers=headers,
+            ).status
+            == 400
+        )
+        assert browser_context.request.put(
+            f'{browser_server}/api/admin/tasks/{task["id"]}/expected',
+            data={'expected': '12 34'},
+            headers=headers,
+        ).ok
+        page.reload()
+        page.get_by_role('tab', name='Варианты', exact=True).click()
+        pool = page.locator('[data-bank-pool="2"]')
+        pool.locator(':scope > summary').click()
+        entry = pool.locator('.task-entry').filter(has_text=task['title'])
+        entry.locator(':scope > summary').click()
+        entry.get_by_role('button', name='Редактировать задание', exact=True).click()
+        editor = entry.locator('form')
+        cells = editor.locator('[data-reference-grid] input')
+        expect(cells.nth(0)).to_have_value('12')
+        expect(cells.nth(1)).to_have_value('34')
+        expect(editor.locator('[name=expected]')).to_be_hidden()
+        cells.nth(1).fill('56')
+        editor.get_by_role('button', name='Сохранить изменения').click()
+        expect(page.locator('#message')).to_contain_text('Изменения задания сохранены')
+        updated = next(
+            item
+            for item in browser_context.request.get(browser_server + '/api/admin').json()['tasks']
+            if item['id'] == task['id']
+        )
+        assert updated['expected'].split() == ['12', '56']
+    finally:
+        assert browser_context.request.delete(
+            f'{browser_server}/api/admin/tasks/{task["id"]}', headers=headers
+        ).ok
+
+
 def test_student_registration_with_class(page, browser_context, browser_server):
     form = page.locator('#student-register')
     form.get_by_label('Фамилия').fill('РегистрацияКласс')
@@ -411,7 +490,7 @@ def test_finish_review_can_export_and_retry_unsent_answers(page, student_account
     page.unroute('**/api/answers/*')
     review.get_by_role('button', name='Повторить отправку').click()
     expect(review.locator('#finish-review-status')).to_have_text('Все ответы сохранены.')
-    expect(review.get_by_role('group', name='Не отправлены')).to_contain_text('· 0')
+    expect(review.get_by_role('group', name='Не отправлены')).to_have_count(0)
     review.locator('#confirm-finish').click()
     expect(page.locator('#answer')).to_be_disabled()
 
@@ -471,6 +550,34 @@ def test_training_python_notes_and_docking(page, student_account):
     page.get_by_role('button', name='Продолжить', exact=True).click()
     page.locator('#open-notes').click()
     expect(page.locator('#notes-text')).to_have_value('План решения IP')
+
+
+def test_docked_python_keeps_task_and_navigation_at_classroom_scale(page, student_account):
+    # 1366×768 at 125% zoom leaves approximately this much CSS space.
+    page.set_viewport_size({'width': 1093, 'height': 614})
+    login_student(page, student_account)
+    start_training(page, pools=(13,))
+    answer = page.locator('#answer')
+    assert answer.evaluate('(field) => field.tagName') == 'INPUT'
+    page.locator('#open-python').click()
+    code = page.locator('#python-code')
+    long_code = '\n'.join(f'print({line})' for line in range(45))
+    code.fill(long_code)
+    dock = page.locator('#dock-python')
+    dock.press('Enter')
+    panel = page.locator('#python-window')
+    expect(panel).to_have_class(re.compile('docked'))
+    assert answer.bounding_box()['width'] > 320
+    assert code.bounding_box()['height'] > 300
+    expect(page.locator('#run-python')).to_be_in_viewport()
+    page.screenshot(path='.pytest_cache/browser/python-docked-classroom.png')
+    toggle = page.locator('#toggle-exam-pools')
+    toggle.press('Enter')
+    expect(toggle).to_have_attribute('aria-expanded', 'true')
+    expect(page.locator('#exam-pools')).to_be_visible()
+    dock.press('Enter')
+    expect(panel).not_to_have_class(re.compile('docked'))
+    expect(code).to_have_value(long_code)
 
 
 def test_python_navigates_to_error_in_long_code(page, student_account):
@@ -1063,7 +1170,10 @@ def test_student_publication_and_disabled_tools_in_browser(
         page.locator('#results').get_by_role(
             'button', name='Опубликовать результаты ученику', exact=True
         ).click()
-        expect(page.locator('#results')).to_contain_text('Публикация: доступна ученику')
+        expect(page.locator('#results')).to_contain_text('Результаты доступны ученику')
+        expect(
+            page.locator('#results').get_by_role('button', name='Опубликовать результаты ученику')
+        ).to_have_count(0)
         page.locator('#logout').click()
         login_student(page, student_account)
         page.locator(f'[data-open-exam="{eid}"]').click()
@@ -1217,6 +1327,33 @@ def test_offline_expiry_preserves_draft_until_teacher_resumes(
     assert stored['exam']['deadline'] > deadline
     assert stored['answers'][0]['text'] == 'late local draft'
     assert stored['answers'][0]['answer_revision'] == 1
+
+
+def test_student_browser_removes_expired_and_deleted_work_drafts(
+    page, browser_context, browser_server, browser_data, student_account
+):
+    login_student(page, student_account)
+    start_training(page, pools=(13,))
+    user_id = browser_context.request.get(browser_server + '/api/me').json()['id']
+    exam = browser_context.request.get(browser_server + '/api/exam').json()['exam']
+    work = exam['id']
+    keys = [f'ege-draft:{user_id}:{work}:13', f'ege-notes:{user_id}:{work}']
+    flag_key = f'ege-flags:{user_id}:{work}'
+    page.evaluate("keys => keys.forEach(key => localStorage.setItem(key, '{}'))", [*keys, flag_key])
+    with sqlite3.connect(browser_data / 'data/exam.db') as c:
+        c.execute('UPDATE exams SET finished=? WHERE id=?', (time.time() - 16 * 86400 - 1, work))
+    page.locator('#back-my-exams').click()
+    expect(page.locator('.student-account')).to_be_visible()
+    assert page.evaluate('keys => keys.map(key => localStorage.getItem(key))', keys) == [None, None]
+    assert page.evaluate('key => localStorage.getItem(key)', flag_key) == '{}'
+    with httpx.Client(base_url=browser_server, trust_env=False) as teacher:
+        teacher.post('/api/login', json={'login': 'teacher', 'password': TEACHER_PASSWORD})
+        assert teacher.delete(
+            f'/api/admin/exams/{work}', headers={'X-Requested-With': 'EGE'}
+        ).is_success
+    page.locator('#refresh-my-exams').click()
+    expect(page.get_by_role('heading', name=re.compile(f'Работа №{work} ·'))).to_have_count(0)
+    assert page.evaluate('key => localStorage.getItem(key)', flag_key) is None
 
 
 def test_real_server_restart_recovers_latest_draft(
@@ -1682,7 +1819,7 @@ def test_feedback_and_assigned_remedial_practice(
             results.get_by_role(
                 'button', name='Опубликовать результаты ученику', exact=True
             ).click()
-            expect(results).to_contain_text('Публикация: доступна ученику')
+            expect(results).to_contain_text('Результаты доступны ученику')
             results.locator('[data-remedial-practice]').click()
             form = page.locator('#remedial-form')
             form.locator('[name=duration]').fill('20')
@@ -1871,7 +2008,7 @@ def test_print_forms_pdf_and_teacher_audit_ui(
                 'pool': 1,
                 'title': 'ПечатьБраузер',
                 'body': r'A={a_{0},a_{1}}. \(2^{10}\) <table><tr><td>Данные</td></tr></table><script>window.BAD_PRINT=1</script>',
-                'expected': 'PRIVATE_REFERENCE_579',
+                'expected': 'PRIVATE_REFERENCE_579 2\n3 4',
                 'answer_rows': 2,
                 'answer_cols': 2,
             },
@@ -1937,7 +2074,12 @@ def test_print_forms_pdf_and_teacher_audit_ui(
     assert 'PRIVATE_REFERENCE_579' not in printed.content()
     printed.goto(browser_server + f'/api/admin/print/variant/{variant["id"]}?kind=reference')
     expect(printed.locator('.teacher-only')).to_have_text('ТОЛЬКО ДЛЯ УЧИТЕЛЯ')
-    expect(printed.locator('.reference')).to_have_text('PRIVATE_REFERENCE_579')
+    assert printed.locator('.reference td').all_text_contents() == [
+        'PRIVATE_REFERENCE_579',
+        '2',
+        '3',
+        '4',
+    ]
     printed.goto(browser_server + '/api/admin/print/report')
     expect(printed.locator('.grade-report')).to_contain_text(student_account['last_name'])
     assert 'PRIVATE_REFERENCE_579' not in printed.content()

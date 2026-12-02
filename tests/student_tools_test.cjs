@@ -20,5 +20,14 @@ module.exports=(async()=>{
  node('#dock-divider').onpointerdown({preventDefault(){},pointerId:1});node('#dock-divider').onpointermove({clientY:600});assert.equal(styles['--dock-top'],'75dvh');
  node('#flag-task').onclick();await call('syncStudentFlags()');assert(call('examData.answers[0].flagged'));
  node('#download-code').onclick();assert.equal(downloaded,'ege-7-task-1.py');assert.equal(await blob.text(),'print(2)');
+ Object.defineProperty(context.localStorage,'length',{get:()=>cache.size});
+ context.localStorage.key=index=>[...cache.keys()][index];
+ for(const key of ['ege-notes:1:7','ege-flags:1:7','ege-draft:1:8:1','ege-notes:2:7','ege-draft:1:9:1'])cache.set(key,'{}');
+ call('cleanLocalWorkData([{id:7,local_drafts_expired:true},{id:9,local_drafts_expired:false}],[8])');
+ assert.deepEqual([...cache.keys()].sort(),['ege-draft:1:9:1','ege-flags:1:7','ege-notes:2:7','ege-preferences:1']);
+ context.localStorage.setItem=()=>{throw Error('storage is disabled')};
+ call('examData.exam.closed=false;rememberAnswerChange(examData.answers[0])');
+ assert.equal(call('dirty.get(1).local_saved'),false);
+ assert.equal(node('#emergency-draft-download').hidden,false);
  return true;
 })();

@@ -20,7 +20,7 @@ def parsed_rules(raw: str):
     )
 
 
-def validate_rules(v):
+def validate_rules(v, *, check_table=True):
     raw = v.get('grading_rules', {})
     try:
         rules = json.loads(raw) if isinstance(raw, str) else dict(raw)
@@ -60,6 +60,12 @@ def validate_rules(v):
         ):
             raise ValueError()
         rows, cols = int(v.get('answer_rows', 0)), int(v.get('answer_cols', 0))
+        if check_table and rows and cols:
+            for index, reference in enumerate([str(v.get('expected', '')), *alternatives]):
+                size = len(reference.split())
+                if size and size != rows * cols:
+                    name = f'Допустимый ответ №{index}' if index else 'Эталон'
+                    raise HTTPException(400, f'{name}: заполнено {size} ячеек из {rows * cols}.')
         if weights and (
             not rows or len(weights) != rows * cols or unordered or v.get('kind') == 'code'
         ):

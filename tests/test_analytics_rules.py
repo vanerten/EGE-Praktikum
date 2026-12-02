@@ -85,10 +85,18 @@ def test_partial_grading_analytics_and_csv(tmp_path, monkeypatch):
     assert teacher.get('/api/admin/analytics?session_id=999999').status_code == 404
     uid = student.get('/api/me').json()['id']
     with app.db() as c:
-        c.execute('UPDATE users SET name=? WHERE id=?', ('=UNSAFE()', uid))
+        c.execute(
+            'UPDATE users SET name=?,class_name=?,subgroup=? WHERE id=?',
+            ('=UNSAFE()', '11А', 'Первая', uid),
+        )
     exported = teacher.get('/api/admin/analytics/export?kind=matrix')
     assert exported.status_code == 200 and exported.content.startswith(b'\xef\xbb\xbf')
     assert "'=UNSAFE()" in exported.content.decode('utf-8-sig')
+    placement = {'class_name': '11а', 'subgroup': 'ПЕРВАЯ'}
+    assert teacher.get('/api/admin/analytics', params=placement).json()['attempts'] == 1
+    placement['subgroup'] = 'Вторая'
+    assert teacher.get('/api/admin/analytics', params=placement).json()['attempts'] == 0
+    assert '=UNSAFE()' not in teacher.get('/api/admin/analytics/export', params=placement).text
     assert teacher.get('/api/admin/analytics/export?kind=details').status_code == 200
     assert teacher.get('/api/admin/analytics/export?kind=statistics').status_code == 200
     assert student.get('/api/admin/analytics/export').status_code == 403

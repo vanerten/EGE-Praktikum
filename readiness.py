@@ -60,12 +60,16 @@ def check_ready(c, data, tasks, scope='task', practice=False):
         rows, cols = t['answer_rows'], t['answer_cols']
         if (rows or cols) and not (1 <= rows <= 50 and 1 <= cols <= 20 and t['kind'] != 'code'):
             issue('error', 'Некорректные размеры таблицы ответа', t)
-        if rows and t['expected'].strip() and len(t['expected'].split()) != rows * cols:
-            issue(
-                'warning',
-                f'В эталоне {len(t["expected"].split())} значений, а в таблице {rows * cols} ячеек',
-                t,
-            )
+        if rows and cols:
+            for index, reference in enumerate([t['expected'], *rules.get('alternatives', [])]):
+                size = len(reference.split())
+                if size and size != rows * cols:
+                    name = f'допустимом ответе №{index}' if index else 'эталоне'
+                    issue(
+                        'warning',
+                        f'В {name} {size} значений, а в таблице {rows * cols} ячеек',
+                        t,
+                    )
         if scope == 'variant' and (not t['enabled'] or t['deleted']):
             issue('warning', 'Задание убрано из банка; в сохранённом варианте оно остаётся', t)
         weights = rules.get('cell_points', [])

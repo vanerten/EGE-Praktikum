@@ -24,7 +24,7 @@ function bindPythonWindow(){
         if(dialog.open)dialog.close();
         dialog.classList.toggle('docked',pythonWindowDocked);
         document.body.classList.toggle('python-docked',pythonWindowDocked);
-        pin.textContent=pythonWindowDocked?'↗ Открепить':'⇥ Закрепить справа';
+        pin.textContent=pythonWindowDocked?'↗ Развернуть редактор':'⇥ Закрепить справа';
         pin.setAttribute('aria-pressed',String(pythonWindowDocked));
         dialog.setAttribute('aria-modal',String(!pythonWindowDocked));
         opener.setAttribute('aria-expanded','true');

@@ -74,3 +74,15 @@ function bindConditionEditor(field,toolbar,preview){
     });
     refresh();
 }
+// Used by the web review and print views. Preserve legacy malformed references as text.
+function formatAnswerReferences(task,references,escape){
+ return references.map(reference=>{
+  const rows=task.answer_rows,cols=task.answer_cols;
+  const values=reference.match(/\S+/g)||[];
+  if(!rows||!cols||values.length!==rows*cols)return '<pre class="reference">'+escape(reference)+'</pre>';
+  return '<table class="answer-grid reference" aria-label="Табличный эталон"><tbody>'+
+   Array.from({length:rows},(_,row)=>'<tr>'+values.slice(row*cols,(row+1)*cols)
+    .map(value=>'<td>'+escape(value)+'</td>').join('')+'</tr>').join('')+
+   '</tbody></table>';
+ }).join('');
+}
