@@ -207,15 +207,21 @@ def initialize(
         )
     connection.execute("UPDATE users SET password='' WHERE role='student' AND password<>''")
     if not connection.execute("SELECT 1 FROM users WHERE role='teacher'").fetchone():
-        initial_password = os.environ.get('EGE_ADMIN_PASSWORD') or secrets.token_urlsafe(12)
+        setup_login = os.environ.get('EGE_SETUP_LOGIN')
+        initial_password = (
+            os.environ.get('EGE_SETUP_PASSWORD')
+            if setup_login
+            else os.environ.get('EGE_ADMIN_PASSWORD') or secrets.token_urlsafe(12)
+        )
         connection.execute(
             'INSERT INTO users(login,name,password,role) VALUES(?,?,?,?)',
-            ('teacher', 'Учитель', hash_password(initial_password), 'teacher'),
+            (setup_login or 'teacher', 'Учитель', hash_password(initial_password), 'teacher'),
         )
-        (data_directory / 'teacher-password.txt').write_text(
-            'Логин: teacher\nПароль: ' + initial_password,
-            encoding='utf-8',
-        )
+        if not setup_login:
+            (data_directory / 'teacher-password.txt').write_text(
+                'Логин: teacher\nПароль: ' + initial_password,
+                encoding='utf-8',
+            )
 
     if not connection.execute('SELECT 1 FROM tasks').fetchone():
         for pool in range(1, 28):

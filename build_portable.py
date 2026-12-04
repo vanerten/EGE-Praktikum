@@ -1,5 +1,6 @@
 """Build an offline Windows distribution using this machine's Python and packages."""
 
+import argparse
 import datetime
 import importlib.metadata
 import os
@@ -14,14 +15,21 @@ from export_bank import export_bank
 ROOT = Path(__file__).resolve().parent
 
 
-def main():
+def build_portable(destination, *, public=False, version=None):
     if sys.platform != 'win32':
         raise SystemExit('Сборку выполняйте в Windows через .venv\\Scripts\\python.exe')
     for name in ('fastapi', 'uvicorn', 'python-multipart'):
         importlib.metadata.distribution(name)
-    destination = (
-        ROOT / 'dist' / ('EGE-Praktikum-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
-    )
+    if public and (sys.version_info[:2] != (3, 14) or sys.maxsize <= 2**32):
+        raise SystemExit('Публичную сборку создавайте через Python 3.14 x64.')
+    if public:
+        for requirement in (
+            (ROOT / 'requirements-lock.txt').read_text(encoding='utf-8').splitlines()
+        ):
+            name, expected = requirement.split('==')
+            actual = importlib.metadata.version(name)
+            if actual != expected:
+                raise SystemExit(f'Пакет {name}: установлен {actual}, требуется {expected}.')
     destination.mkdir(parents=True)
     print('Копирование Python и файлов приложения…', flush=True)
     runtime = destination / 'runtime'
@@ -92,15 +100,25 @@ def main():
         'run_server.py',
         'network_settings.py',
         'network_check.py',
-        'server_config.json',
+        'installed_start.bat',
+        'installed_network.bat',
+        'installed_launcher.py',
         'setup_network.bat',
         'setup_network.ps1',
         'check_connection.bat',
     ):
         shutil.copy2(ROOT / name, destination / name)
+    if public:
+        (destination / 'server_config.json').write_text('{"port": 8000}\n', encoding='utf-8')
+    else:
+        shutil.copy2(ROOT / 'server_config.json', destination / 'server_config.json')
+    if version:
+        (destination / 'version.txt').write_text(version + '\n', encoding='ascii')
     shutil.copytree(ROOT / 'static', destination / 'static')
     shutil.copytree(ROOT / 'examples', destination / 'examples')
     shutil.copy2(ROOT / 'portable_start.bat', destination / 'start.bat')
+    if version:
+        shutil.copy2(ROOT / 'installer' / 'ege-praktikum.ico', destination / 'ege-praktikum.ico')
     for source, target in (
         ('PORTABLE.md', 'README.txt'),
         ('docs/TEACHER_GUIDE.md', 'TEACHER_GUIDE.txt'),
@@ -115,7 +133,7 @@ def main():
             encoding='utf-8-sig',
             newline='\r\n',
         )
-    if (ROOT / 'data' / 'exam.db').is_file():
+    if not public and (ROOT / 'data' / 'exam.db').is_file():
         print('Экспорт банка без учётных записей и работ…', flush=True)
         export_bank(ROOT / 'data', destination / 'data')
     with tempfile.TemporaryDirectory(prefix='ege-portable-check-') as temp:
@@ -143,6 +161,18 @@ def main():
     archive = shutil.make_archive(str(destination), 'zip', destination)
     print('Папка сборки:', destination)
     print('Архив ZIP:', archive)
+    return Path(archive)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--public', action='store_true', help='Сборка с демонстрационным банком')
+    args = parser.parse_args()
+    label = 'EGE-Praktikum-public-' if args.public else 'EGE-Praktikum-'
+    build_portable(
+        ROOT / 'dist' / (label + datetime.datetime.now().strftime('%Y%m%d-%H%M%S')),
+        public=args.public,
+    )
 
 
 if __name__ == '__main__':

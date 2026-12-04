@@ -16,6 +16,9 @@ from network_settings import load_port, local_addresses
 from preferences import DEFAULTS, exam_scoring, load_preferences, validate_section
 from scoring import default_scoring, evaluate, load_scoring, validate_scoring
 
+VERSION_FILE = Path(__file__).with_name('version.txt')
+VERSION = VERSION_FILE.read_text(encoding='ascii').strip() if VERSION_FILE.is_file() else '0.2.0'
+
 
 def selected_ids(values):
     ids = values.get('exam_ids')
@@ -74,7 +77,7 @@ def build_preferences_router(
         port = load_port()
         archives = list_backups(data)
         return {
-            'version': '0.2.0',
+            'version': VERSION,
             'port': port,
             'urls': [f'http://{host}:{port}' for host in local_addresses()],
             'free_bytes': space.free,

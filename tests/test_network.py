@@ -30,6 +30,7 @@ def test_port_configuration(tmp_path):
     assert load_port(config, {}) == 8000
     config.write_text(json.dumps({'port': 8080}), encoding='utf-8-sig')
     assert load_port(config, {}) == 8080
+    assert load_port(environ={'EGE_CONFIG': str(config)}) == 8080
     assert load_port(config, {'EGE_PORT': '8001'}) == 8001
     for value in (0, 65536, True, 80.5, 'bad'):
         config.write_text(json.dumps({'port': value}), encoding='utf-8')

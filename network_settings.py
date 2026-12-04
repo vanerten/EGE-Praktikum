@@ -10,9 +10,11 @@ CONFIG_FILE = ROOT / 'server_config.json'
 DEFAULT_PORT = 8000
 
 
-def load_port(config_path: Path = CONFIG_FILE, environ=None) -> int:
+def load_port(config_path: Path | None = None, environ=None) -> int:
     """EGE_PORT переопределяет файл; при отсутствии обоих используется 8000."""
     environment = os.environ if environ is None else environ
+    if config_path is None:
+        config_path = Path(environment.get('EGE_CONFIG', CONFIG_FILE))
     raw = environment.get('EGE_PORT')
     if raw is None:
         if config_path.exists():

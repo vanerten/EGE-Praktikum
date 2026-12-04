@@ -1,8 +1,7 @@
 ﻿[CmdletBinding(SupportsShouldProcess=$true)]
-param([int]$Port = 0)
+param([int]$Port = 0, [string]$ConfigPath = (Join-Path $PSScriptRoot 'server_config.json'))
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
-$configPath = Join-Path $PSScriptRoot 'server_config.json'
 
 try {
     if ($Port -eq 0) {
@@ -20,7 +19,7 @@ try {
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if (-not $WhatIfPreference -and -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         Write-Host 'Для правила брандмауэра Windows нужны права администратора. Подтвердите запрос Windows.'
-        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-Port', $Port)
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-Port', $Port, '-ConfigPath', ('"{0}"' -f $ConfigPath))
         $process = Start-Process powershell.exe -Verb RunAs -ArgumentList $arguments -Wait -PassThru
         exit $process.ExitCode
     }
@@ -37,9 +36,10 @@ try {
     } else {
         New-NetFirewallRule -Name $ruleName -DisplayName "ЕГЭ-Практикум TCP $Port (локальная сеть)" -Direction Inbound -Action Allow -Enabled True -Protocol TCP -LocalPort $Port -RemoteAddress LocalSubnet -Profile Private,Domain | Out-Null
     }
-    @{port = $Port} | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $ConfigPath))
+    @{port = $Port} | ConvertTo-Json | Set-Content -LiteralPath $ConfigPath -Encoding UTF8
     Write-Host "Готово: разрешён входящий TCP $Port из локальной подсети для частного и доменного профилей."
-    Write-Host 'Остановите старый сервер и запустите start.bat. Если задан EGE_PORT, он имеет приоритет над файлом.'
+    Write-Host 'Остановите старый сервер и запустите приложение снова. Если задан EGE_PORT, он имеет приоритет над файлом.'
     Write-Host 'Возможные адреса для учеников:'
     Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | ForEach-Object { Write-Host "  http://$($_.IPAddress):$Port" }
     $public = Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public'
