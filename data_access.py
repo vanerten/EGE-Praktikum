@@ -22,13 +22,16 @@ def batches(identifiers: Iterable[int]) -> Iterable[list[int]]:
 def answers_by_exam(
     connection: sqlite3.Connection,
     exam_ids: Iterable[int],
+    *,
+    include_task_title: bool = False,
 ) -> dict[int, list[sqlite3.Row]]:
     """Прочитать поля для оценки и отчётов без черновиков, ввода и комментариев."""
     result = defaultdict(list)
+    title_column = ', t.title AS task_title' if include_task_title else ''
     for batch in batches(exam_ids):
         placeholders = ','.join('?' for _ in batch)
         query = f"""
-            SELECT {ANSWER_COLUMNS}
+            SELECT {ANSWER_COLUMNS}{title_column}
             FROM answers a JOIN tasks t ON t.id = a.task_id
             WHERE a.exam_id IN ({placeholders})
             ORDER BY a.exam_id, (a.pool-1)%27, a.pool
@@ -66,6 +69,7 @@ def create_performance_indexes(connection: sqlite3.Connection) -> None:
         'CREATE INDEX IF NOT EXISTS idx_exams_user_started ON exams(user_id, started, id)',
         'CREATE INDEX IF NOT EXISTS idx_tasks_bank_order ON tasks(deleted, pool, id)',
         'CREATE INDEX IF NOT EXISTS idx_exams_session_started ON exams(session_id, started)',
+        'CREATE INDEX IF NOT EXISTS idx_exams_variant_started ON exams(fixed_variant_id, started)',
         'CREATE INDEX IF NOT EXISTS idx_tasks_available_pool ON tasks(pool, enabled, deleted)',
         'CREATE INDEX IF NOT EXISTS idx_session_members_user ON exam_session_members(user_id)',
         'CREATE INDEX IF NOT EXISTS idx_assignments_user ON variant_assignments(user_id, exam_id)',

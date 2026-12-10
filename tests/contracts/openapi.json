@@ -218,6 +218,24 @@
               ],
               "title": "Subgroup"
             }
+          },
+          {
+            "in": "query",
+            "name": "variant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Variant Id"
+            }
           }
         ],
         "responses": {
@@ -342,6 +360,24 @@
               ],
               "title": "Subgroup"
             }
+          },
+          {
+            "in": "query",
+            "name": "variant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Variant Id"
+            }
           }
         ],
         "responses": {
@@ -365,6 +401,22 @@
           }
         },
         "summary": "Export Analytics"
+      }
+    },
+    "/api/admin/analytics/preparations": {
+      "get": {
+        "operationId": "analytics_preparations_api_admin_analytics_preparations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Analytics Preparations"
       }
     },
     "/api/admin/archive": {
@@ -2460,7 +2512,8 @@
               "default": "exam",
               "enum": [
                 "exam",
-                "training"
+                "training",
+                "practice"
               ],
               "title": "Mode",
               "type": "string"
@@ -2508,6 +2561,24 @@
                 }
               ],
               "title": "Subgroup"
+            }
+          },
+          {
+            "in": "query",
+            "name": "variant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Variant Id"
             }
           }
         ],

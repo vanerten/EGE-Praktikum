@@ -20,7 +20,7 @@ from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 from threading import Lock
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
@@ -611,9 +611,10 @@ def analytics_data(
     include_details=False,
     class_name=None,
     subgroup=None,
+    variant_id=None,
 ):
     user(request, True)
-    if mode not in ('exam', 'training'):
+    if mode not in ('exam', 'training', 'practice'):
         raise HTTPException(400, 'Неизвестный режим')
     if day:
         try:
@@ -637,7 +638,22 @@ def analytics_data(
             include_details,
             class_name,
             subgroup,
+            variant_id,
         )
+
+
+@app.get('/api/admin/analytics/preparations')
+def analytics_preparations(request: Request):
+    user(request, True)
+    with db() as c:
+        return [
+            dict(row)
+            for row in c.execute(
+                'SELECT v.id,v.title FROM fixed_variants v WHERE v.practice=1 AND '
+                '(v.deleted=0 OR EXISTS (SELECT 1 FROM exams e WHERE e.fixed_variant_id=v.id)) '
+                'ORDER BY v.id DESC'
+            )
+        ]
 
 
 @app.get('/api/admin/analytics')
@@ -649,9 +665,17 @@ def analytics(
     mode: str = 'exam',
     class_name: Placement = None,
     subgroup: Placement = None,
+    variant_id: int | None = Query(None, ge=1, le=2**63 - 1),
 ):
     return analytics_data(
-        request, session_id, day, include_running, mode, class_name=class_name, subgroup=subgroup
+        request,
+        session_id,
+        day,
+        include_running,
+        mode,
+        class_name=class_name,
+        subgroup=subgroup,
+        variant_id=variant_id,
     )
 
 
@@ -665,6 +689,7 @@ def export_analytics(
     mode: str = 'exam',
     class_name: Placement = None,
     subgroup: Placement = None,
+    variant_id: int | None = Query(None, ge=1, le=2**63 - 1),
 ):
     if kind not in ('matrix', 'details', 'statistics'):
         raise HTTPException(400, 'Неизвестный вид ведомости')
@@ -677,6 +702,7 @@ def export_analytics(
         include_details=kind == 'details',
         class_name=class_name,
         subgroup=subgroup,
+        variant_id=variant_id,
     )
     return Response(
         csv_report(data, kind),

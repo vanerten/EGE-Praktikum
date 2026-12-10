@@ -5,6 +5,46 @@ from test_scoring import setup
 from answer_rules import compare_answer, validate_rules
 
 
+def test_preparation_export_filters_variants_and_keeps_tasks_separate(tmp_path, monkeypatch):
+    _, teacher, student, headers = setup(tmp_path, monkeypatch)
+    tasks = [
+        teacher.post(
+            '/api/admin/tasks',
+            json={'pool': 13, 'title': title, 'body': 'Условие', 'expected': '2'},
+            headers=headers,
+        ).json()['id']
+        for title in ('Первое задание', 'Второе задание')
+    ]
+    variants = [
+        teacher.post(
+            '/api/admin/practice',
+            json={'title': title, 'task_ids': tasks, 'duration': 0},
+            headers=headers,
+        ).json()
+        for title in ('Первая подборка', 'Вторая подборка')
+    ]
+    for variant in variants:
+        response = student.post(
+            '/api/fixed-variants/start',
+            json={'variant_code': variant['variant_code']},
+            headers=headers,
+        )
+        assert response.is_success
+        assert student.post('/api/finish', json={}, headers=headers).is_success
+    student.post('/api/start', json={}, headers=headers)
+    student.post('/api/finish', json={}, headers=headers)
+    assert teacher.get('/api/admin/analytics', params={'mode': 'practice'}).json()['attempts'] == 2
+    filters = {'mode': 'practice', 'variant_id': variants[0]['id']}
+    report = teacher.get('/api/admin/analytics', params=filters).json()
+    assert report['attempts'] == 1
+    assert [row['task_id'] for row in report['statistics']] == tasks
+    assert [row['assigned'] for row in report['statistics']] == [1, 1]
+    csv = teacher.get('/api/admin/analytics/export', params=filters | {'kind': 'details'}).text
+    assert 'Первая подборка' in csv and 'Вторая подборка' not in csv
+    assert 'Первое задание' in csv and 'Второе задание' in csv
+    assert teacher.get('/api/admin/print/report', params=filters).is_success
+
+
 def answer(text, expected, rules=None, **kwargs):
     return {
         'text': text,

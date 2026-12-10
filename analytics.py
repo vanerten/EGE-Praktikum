@@ -16,7 +16,9 @@ TASK_NUMBERS = range(1, 28)
 def _report_filter(session_id, day, include_running, mode, now):
     """Сформировать только параметризованные условия фильтра отчёта."""
     conditions = ['e.mode = ?']
-    parameters = [mode]
+    parameters = ['exam' if mode == 'practice' else mode]
+    if mode == 'practice':
+        conditions.append('v.practice=1')
     if session_id is not None:
         conditions.append('e.session_id = ?')
         parameters.append(session_id)
@@ -97,6 +99,7 @@ def report(
     include_details=True,
     class_name=None,
     subgroup=None,
+    variant_id=None,
 ):
     """Рассчитать матрицу и статистику на одном наборе выбранных работ.
 
@@ -104,6 +107,12 @@ def report(
     не получает. Чтение ответов выполняется пакетами, а не по каждой строке.
     """
     condition, parameters = _report_filter(session_id, day, include_running, mode, now)
+    practice = mode == 'practice'
+    if practice and variant_id is not None:
+        condition += ' AND e.fixed_variant_id=?'
+        parameters.append(variant_id)
+    variant_join = 'LEFT JOIN fixed_variants v ON v.id=e.fixed_variant_id' if practice else ''
+    variant_title = ', v.title AS practice_title' if practice else ''
     if class_name is not None or subgroup is not None:
         connection.create_function('casefold', 1, lambda value: (value or '').casefold())
         for column, value in (('class_name', class_name), ('subgroup', subgroup)):
@@ -111,24 +120,28 @@ def report(
                 condition += f' AND casefold(u.{column})=?'
                 parameters.append(value.strip().casefold())
     query = f"""
-        SELECT e.*, u.name, s.title AS session_title
+        SELECT e.*, u.name, s.title AS session_title{variant_title}
         FROM exams e
         JOIN users u ON u.id = e.user_id
         LEFT JOIN exam_sessions s ON s.id = e.session_id
+        {variant_join}
         WHERE {condition}
         ORDER BY u.last_name, u.first_name, e.started, e.id
     """
     exams = [dict(row) for row in connection.execute(query, parameters)]
     config = load_scoring(connection)
-    answer_groups = answers_by_exam(connection, (exam['id'] for exam in exams))
+    answer_groups = answers_by_exam(
+        connection, (exam['id'] for exam in exams), include_task_title=practice
+    )
     statistics = _empty_statistics()
+    task_statistics = {}
     rows = []
 
     for exam in exams:
         closed = exam_closed(exam, now)
         answers = [checked_answer(answer) for answer in answer_groups.get(exam['id'], [])]
         summary = evaluate(answers, exam_scoring(exam, config), closed)
-        if exam['mode'] == 'training':
+        if exam['mode'] == 'training' or practice:
             summary['test'] = None
         cells = {}
         answer_cells = {}
@@ -137,7 +150,19 @@ def report(
             slot = answer['pool']
             pool = (slot - 1) % 27 + 1
             answer_cells[slot] = cell
-            _add_to_statistics(statistics[pool], cell)
+            if practice:
+                task_id = answer['task_id']
+                if task_id not in task_statistics:
+                    task_statistics[task_id] = dict.fromkeys(statistics[pool], 0) | {
+                        'pool': pool,
+                        'task_id': task_id,
+                        'task_title': answer['task_title'],
+                    }
+                _add_to_statistics(task_statistics[task_id], cell)
+                if include_details:
+                    cell['task_title'] = answer['task_title']
+            else:
+                _add_to_statistics(statistics[pool], cell)
             if pool not in cells:
                 cells[pool] = cell.copy()
             else:
@@ -165,6 +190,7 @@ def report(
                 'session_title': exam['session_title'],
                 'closed': closed,
                 'mode': exam['mode'],
+                **({'variant_title': exam['practice_title']} if practice else {}),
                 'status': exam_status(exam),
                 'scoring': summary,
                 'cells': cells,
@@ -172,14 +198,20 @@ def report(
             }
         )
 
-    for item in statistics.values():
+    report_statistics = (
+        sorted(task_statistics.values(), key=lambda s: (s['pool'], s['task_id']))
+        if practice
+        else list(statistics.values())
+    )
+    for item in report_statistics:
         checked = item['checked']
         maximum = item['maximum_checked']
         item['success_percent'] = round(100 * item['correct'] / checked, 1) if checked else None
         item['points_percent'] = round(100 * item['points'] / maximum, 1) if maximum else None
     return {
         'rows': rows,
-        'statistics': list(statistics.values()),
+        'statistics': report_statistics,
+        **({'practice': True} if practice else {}),
         'attempts': len(rows),
         'students': len({exam['user_id'] for exam in exams}),
     }
@@ -188,6 +220,7 @@ def report(
 def csv_report(data, kind):
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=';', lineterminator='\r\n')
+    practice = data.get('practice', False)
 
     def safe(value):
         if value is None:
@@ -218,6 +251,7 @@ def csv_report(data, kind):
                 'Работа',
                 'Режим',
                 'Сессия',
+                *(['Подборка'] if practice else []),
                 'Начало (Москва)',
                 'Статус',
                 'Первичные (проверенная часть)',
@@ -243,8 +277,13 @@ def csv_report(data, kind):
                 [
                     r['name'],
                     r['exam_id'],
-                    'Тренировка' if r['mode'] == 'training' else 'Экзамен',
+                    'Подготовка'
+                    if practice
+                    else 'Тренировка'
+                    if r['mode'] == 'training'
+                    else 'Экзамен',
                     r['session_title'],
+                    *([r['variant_title']] if practice else []),
                     date(r['started']),
                     r['status'],
                     s['primary'] if r['closed'] else None,
@@ -260,8 +299,10 @@ def csv_report(data, kind):
                 'Ученик',
                 'Работа',
                 'Сессия',
+                *(['Подборка'] if practice else []),
                 'Задание',
                 'ID задания',
+                *(['Название задания'] if practice else []),
                 'Ответ / вывод',
                 'Эталон',
                 'Балл',
@@ -277,8 +318,10 @@ def csv_report(data, kind):
                         r['name'],
                         r['exam_id'],
                         r['session_title'],
+                        *([r['variant_title']] if practice else []),
                         str((n - 1) % 27 + 1) + (f'.{(n - 1) // 27 + 1}' if n > 27 else ''),
                         c['task_id'],
+                        *([c['task_title']] if practice else []),
                         c['answer'],
                         c['expected'],
                         c['score'],
@@ -291,6 +334,7 @@ def csv_report(data, kind):
         row(
             [
                 'Задание',
+                *(['ID задания', 'Название задания'] if practice else []),
                 'Назначено',
                 'Проверено',
                 'Полностью верно',
@@ -307,6 +351,7 @@ def csv_report(data, kind):
                     s[k]
                     for k in (
                         'pool',
+                        *(('task_id', 'task_title') if practice else ()),
                         'assigned',
                         'checked',
                         'correct',

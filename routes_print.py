@@ -108,10 +108,11 @@ def build_print_router(connect, authenticate, checked_answer, file_info):
         request: Request,
         session_id: int | None = Query(None, ge=1, le=2**63 - 1),
         day: str | None = Query(None, max_length=10),
-        mode: Literal['exam', 'training'] = 'exam',
+        mode: Literal['exam', 'training', 'practice'] = 'exam',
         include_running: bool = False,
         class_name: str | None = Query(None, max_length=40),
         subgroup: str | None = Query(None, max_length=40),
+        variant_id: int | None = Query(None, ge=1, le=2**63 - 1),
     ):
         authenticate(request, True)
         if day:
@@ -130,6 +131,7 @@ def build_print_router(connect, authenticate, checked_answer, file_info):
                 False,
                 class_name,
                 subgroup,
+                variant_id,
             )
         rows = [
             {
@@ -142,7 +144,7 @@ def build_print_router(connect, authenticate, checked_answer, file_info):
             {
                 'kind': 'report',
                 'title': 'Ведомость результатов',
-                'subtitle': f'{"Экзамены" if mode == "exam" else "Тренировки"} · Дата: {day or "все"} · Сессия: {session_id or "все"} · Работ: {len(rows)}',
+                'subtitle': f'{ {"exam": "Экзамены", "training": "Тренировки", "practice": "Подготовка"}[mode] } · Дата: {day or "все"} · Сессия: {session_id or "все"} · Работ: {len(rows)}',
                 'rows': rows,
             }
         )

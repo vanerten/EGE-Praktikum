@@ -704,6 +704,12 @@ def test_teacher_sections_and_dark_mobile(page, browser_server):
     page.locator('#analytics-section > summary').click()
     page.locator('#analytics-filter button').click()
     expect(page.locator('#analytics-result')).to_contain_text('Работ:')
+    page.locator('#analytics-filter [name=mode]').select_option('practice')
+    expect(page.locator('#analytics-filter [name=variant_id]')).to_be_visible()
+    page.locator('#analytics-filter button').click()
+    expect(page.get_by_role('link', name='Статистика CSV')).to_have_attribute(
+        'href', re.compile(r'mode=practice')
+    )
     page.set_viewport_size({'width': 430, 'height': 960})
     page.locator('#admin-tab-variants').click()
     expect(page.locator('#admin-panel-variants')).to_be_visible()
