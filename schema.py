@@ -85,6 +85,9 @@ def initialize(
             connection.execute(f'ALTER TABLE exams ADD COLUMN {column} {definition}')
     migrate_exam_history(connection)
     for table, column, definition in (
+        ('tasks', 'solution_explanation', "TEXT NOT NULL DEFAULT ''"),
+        ('fixed_variants', 'show_explanations', 'INTEGER'),
+        ('variant_assignments', 'show_explanations', 'INTEGER'),
         ('exams', 'scoring_snapshot', "TEXT NOT NULL DEFAULT ''"),
         ('exams', 'exam_options', "TEXT NOT NULL DEFAULT ''"),
         ('exams', 'results_released', 'INTEGER NOT NULL DEFAULT 0'),

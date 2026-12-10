@@ -7,6 +7,7 @@ import time
 import zipfile
 from pathlib import Path
 from task_metadata import metadata_values, save_metadata
+from practice import solution_explanation
 
 FORMAT = 'ege-praktikum-bank-v1'
 
@@ -93,6 +94,7 @@ def read_zip(path, validate_task, validate_layout, validate_rules):
             validate_layout(t)
             t['grading_rules'] = validate_rules(t)
             metadata_values(t)
+            t['solution_explanation'] = solution_explanation(t.get('solution_explanation', ''))
             if t.get('enabled', 1) not in (0, 1) or t.get('deleted', 0) not in (0, 1):
                 raise ValueError('Некорректный статус задания')
         for g in d['linked_task_groups']:
@@ -110,6 +112,7 @@ def read_zip(path, validate_task, validate_layout, validate_rules):
                 or type(v.get('duration')) is not int
                 or not 0 <= v['duration'] <= 1440
                 or v.get('practice', 0) not in (0, 1)
+                or v.get('show_explanations') not in (None, 0, 1)
                 or v.get('deleted', 0) not in (0, 1)
                 or type(v.get('revision', 1)) is not int
                 or v.get('revision', 1) < 1
@@ -199,10 +202,11 @@ def import_zip(c, path, document, data, issue_code):
             ).lastrowid
             save_metadata(c, tasks[t['id']], t)
             c.execute(
-                'UPDATE tasks SET source_url=?,source_id=? WHERE id=?',
+                'UPDATE tasks SET source_url=?,source_id=?,solution_explanation=? WHERE id=?',
                 (
                     str(t.get('source_url', ''))[:2000],
                     str(t.get('source_id', ''))[:100],
+                    t.get('solution_explanation', ''),
                     tasks[t['id']],
                 ),
             )
@@ -230,7 +234,7 @@ def import_zip(c, path, document, data, issue_code):
             else:
                 c.execute('INSERT INTO issued_variant_codes VALUES(?)', (code,))
             variants[v['id']] = c.execute(
-                'INSERT INTO fixed_variants(title,duration,created,variant_code,practice,deleted,revision) VALUES(?,?,?,?,?,?,?)',
+                'INSERT INTO fixed_variants(title,duration,created,variant_code,practice,deleted,revision,show_explanations) VALUES(?,?,?,?,?,?,?,?)',
                 (
                     v['title'],
                     v['duration'],
@@ -239,6 +243,7 @@ def import_zip(c, path, document, data, issue_code):
                     v.get('practice', 0),
                     v.get('deleted', 0),
                     v.get('revision', 1),
+                    v.get('show_explanations'),
                 ),
             ).lastrowid
             codes.append({'title': v['title'], 'old_code': old, 'code': code})

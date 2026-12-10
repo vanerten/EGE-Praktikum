@@ -304,6 +304,39 @@ def test_probnik_can_select_a_registered_class(page, browser_context, browser_se
     expect(page.get_by_role('dialog', name='Проверка готовности')).to_be_visible()
 
 
+def test_student_can_open_solution_explanation(page, browser_server, student_account):
+    explanation = 'Сначала проверьте границы диапазона.'
+    with httpx.Client(base_url=browser_server, trust_env=False) as teacher:
+        teacher.post('/api/login', json={'login': 'teacher', 'password': TEACHER_PASSWORD})
+        task = next(t for t in teacher.get('/api/admin').json()['tasks'] if t['pool'] == 13)
+        headers = {'X-Requested-With': 'EGE'}
+        assert teacher.put(
+            f'/api/admin/tasks/{task["id"]}/explanation',
+            json={'solution_explanation': explanation},
+            headers=headers,
+        ).is_success
+        variant = teacher.post(
+            '/api/admin/practice',
+            json={'title': 'Пояснение', 'task_ids': [task['id']], 'show_explanations': True},
+            headers=headers,
+        ).json()
+        try:
+            login_student(page, student_account)
+            form = page.locator('#fixed-code-start')
+            form.locator('[name=variant_code]').fill(variant['variant_code'])
+            form.get_by_role('button', name='Открыть вариант по коду').click()
+            tip = page.locator('.task-explanation')
+            expect(tip.get_by_text(explanation, exact=True)).to_be_hidden()
+            tip.get_by_text('Как решить задание', exact=True).click()
+            expect(tip.get_by_text(explanation, exact=True)).to_be_visible()
+        finally:
+            teacher.put(
+                f'/api/admin/tasks/{task["id"]}/explanation',
+                json={'solution_explanation': ''},
+                headers=headers,
+            )
+
+
 def test_practice_repeated_pool_picker_and_student_answers(
     page, browser_context, browser_server, student_account
 ):
@@ -918,6 +951,25 @@ def test_bulk_work_delete_selection_pages_and_confirmation(
     expect(works.locator('[data-delete-selected-works]')).to_be_disabled()
     first = works.locator('[data-select-work]').first
     selected_id = int(first.get_attribute('data-select-work'))
+    row = works.locator(f'[data-exam-row="{selected_id}"]')
+    more = row.locator('.work-more summary')
+    for width in (1440, 430):
+        page.set_viewport_size({'width': width, 'height': 900})
+        more.click()
+        bounds = [
+            row.locator(selector).bounding_box()
+            for selector in (
+                '[data-result]',
+                'summary',
+                '[data-add-work-time]',
+                '[data-delete-exam]',
+            )
+        ]
+        centers = [box['y'] + box['height'] / 2 for box in bounds]
+        assert max(centers) - min(centers) <= 1
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+        more.click()
+    page.set_viewport_size({'width': 1440, 'height': 1000})
     first.check()
     expect(works.locator('[data-select-page]')).to_have_js_property('indeterminate', True)
     works.locator('[data-page-next]').first.click()

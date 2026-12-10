@@ -46,7 +46,7 @@ from preferences import (
 )
 from bank_transfer import export_zip, import_zip, read_zip
 from task_metadata import metadata_values, save_metadata
-from practice import create_practice_variant
+from practice import create_practice_variant, explanation_policy, solution_explanation
 from routes_variants import build_variant_router
 from feedback import build_feedback_router, review_comment
 from data_access import answers_by_exam
@@ -804,7 +804,7 @@ async def start_training(request: Request):
             "INSERT INTO exams(id,user_id,started,deadline,mode,variant_title) VALUES(?,?,?,?,'training','Самостоятельная тренировка')",
             (eid, u['id'], now, 253402300799),
         )
-        snapshot_exam_settings(c, eid)
+        snapshot_exam_settings(c, eid, practice=True)
         c.executemany(
             'INSERT INTO answers(exam_id,pool,task_id) VALUES(?,?,?)',
             [(eid, n, t) for n, t in tasks],
@@ -1021,8 +1021,8 @@ def exam(request: Request, exam_id: int | None = None):
         result.pop('exam_options', None)
         result['remaining'] = exam_remaining(e)
         rows = c.execute(
-            'SELECT a.teacher_comment,a.training_checked,a.last_request_id,a.answer_revision,a.flagged,a.pool,a.task_id,a.text,a.program_output,a.scratch_code,a.stdin,a.recheck_expected,a.recheck_rules,t.title,t.body,t.kind,t.expected,t.answer_rows,t.answer_cols,t.grading_rules FROM answers a JOIN tasks t ON t.id=a.task_id WHERE exam_id=? ORDER BY (a.pool-1)%27,a.pool',
-            (e['id'],),
+            'SELECT a.teacher_comment,a.training_checked,a.last_request_id,a.answer_revision,a.flagged,a.pool,a.task_id,a.text,a.program_output,a.scratch_code,a.stdin,a.recheck_expected,a.recheck_rules,t.title,t.body,t.kind,t.expected,t.answer_rows,t.answer_cols,t.grading_rules,CASE WHEN ? THEN t.solution_explanation END AS solution_explanation FROM answers a JOIN tasks t ON t.id=a.task_id WHERE exam_id=? ORDER BY (a.pool-1)%27,a.pool',
+            (visibility['show_explanations'], e['id']),
         ).fetchall()
         answers = []
         for row in rows:
@@ -1036,6 +1036,8 @@ def exam(request: Request, exam_id: int | None = None):
             a.pop('recheck_rules', None)
             a.pop('recheck_expected', None)
             a.pop('expected')
+            if not a.get('solution_explanation'):
+                a.pop('solution_explanation', None)
             a.update(review_comment(e, visibility, a.pop('teacher_comment', ''), available))
             if not available or not visibility['show_errors']:
                 for key in ('check_result', 'partial_score'):
@@ -1437,13 +1439,14 @@ async def add_task(request: Request):
     v = task_values(values)
     layout = answer_layout(values)
     rules = validate_rules(values)
+    explanation = solution_explanation(values.get('solution_explanation', ''))
     with db() as c:
         tid = c.execute(
             'INSERT INTO tasks(pool,title,body,kind,expected) VALUES(?,?,?,?,?)', v
         ).lastrowid
         c.execute(
-            'UPDATE tasks SET answer_rows=?,answer_cols=?,grading_rules=? WHERE id=?',
-            (*layout, rules, tid),
+            'UPDATE tasks SET answer_rows=?,answer_cols=?,grading_rules=?,solution_explanation=? WHERE id=?',
+            (*layout, rules, explanation, tid),
         )
         save_metadata(c, tid, values)
     return {'id': tid}
@@ -1498,8 +1501,8 @@ async def edit_task(tid: int, request: Request):
                     (*task, old['enabled']),
                 ).lastrowid
                 c.execute(
-                    'UPDATE tasks SET source_url=?,source_id=? WHERE id=?',
-                    (old['source_url'], old['source_id'], newid),
+                    'UPDATE tasks SET source_url=?,source_id=?,solution_explanation=? WHERE id=?',
+                    (old['source_url'], old['source_id'], old['solution_explanation'], newid),
                 )
                 for f in c.execute('SELECT * FROM files WHERE task_id=?', (tid,)).fetchall():
                     fid = secrets.token_hex(24)
@@ -1543,6 +1546,20 @@ async def edit_task(tid: int, request: Request):
         raise
 
 
+@app.put('/api/admin/tasks/{tid}/explanation')
+async def edit_explanation(tid: int, request: Request):
+    user(request, True)
+    values = await request.json()
+    explanation = solution_explanation(values.get('solution_explanation'))
+    with db() as c:
+        updated = c.execute(
+            'UPDATE tasks SET solution_explanation=? WHERE id=?', (explanation, tid)
+        )
+        if not updated.rowcount:
+            raise HTTPException(404, 'Задание не найдено')
+    return {'ok': True}
+
+
 @app.get('/api/admin/fixed-variants')
 def fixed_variants(request: Request):
     user(request, True)
@@ -1555,7 +1572,7 @@ def fixed_variants(request: Request):
             v['tasks'] = [
                 dict(t)
                 for t in c.execute(
-                    'SELECT f.pool,t.id,t.title,t.body,t.kind,t.expected,t.answer_rows,t.answer_cols FROM fixed_variant_tasks f JOIN tasks t ON t.id=f.task_id WHERE f.variant_id=? ORDER BY (f.pool-1)%27,f.pool',
+                    'SELECT f.pool,t.id,t.title,t.body,t.kind,t.expected,t.answer_rows,t.answer_cols,t.solution_explanation FROM fixed_variant_tasks f JOIN tasks t ON t.id=f.task_id WHERE f.variant_id=? ORDER BY (f.pool-1)%27,f.pool',
                     (v['id'],),
                 )
             ]
@@ -1776,6 +1793,7 @@ async def create_fixed_variant(request: Request):
 async def assign_fixed_variant(vid: int, request: Request):
     user(request, True)
     v = await request.json()
+    override = explanation_policy(v.get('show_explanations'))
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
         if not c.execute(
@@ -1799,8 +1817,8 @@ async def assign_fixed_variant(vid: int, request: Request):
         created = 0
         for uid in ids:
             created += c.execute(
-                'INSERT OR IGNORE INTO variant_assignments(variant_id,user_id,assigned) VALUES(?,?,?)',
-                (vid, uid, time.time()),
+                'INSERT OR IGNORE INTO variant_assignments(variant_id,user_id,assigned,show_explanations) VALUES(?,?,?,?)',
+                (vid, uid, time.time(), override),
             ).rowcount
     return {'created': created, 'already_assigned': len(ids) - created}
 
@@ -1823,9 +1841,10 @@ def begin_fixed_exam(c, uid, a):
         'SELECT pool,task_id FROM fixed_variant_tasks WHERE variant_id=? ORDER BY pool',
         (a['variant_id'],),
     ).fetchall()
-    practice = c.execute(
-        'SELECT practice FROM fixed_variants WHERE id=?', (a['variant_id'],)
-    ).fetchone()[0]
+    variant = c.execute(
+        'SELECT practice,show_explanations FROM fixed_variants WHERE id=?', (a['variant_id'],)
+    ).fetchone()
+    practice = bool(variant['practice'])
     if not tasks or (not practice and [t['pool'] for t in tasks] != list(range(1, 28))):
         raise HTTPException(400, 'Вариант неполный, обратитесь к учителю')
     now = time.time()
@@ -1843,7 +1862,13 @@ def begin_fixed_exam(c, uid, a):
             a['title'],
         ),
     )
-    snapshot_exam_settings(c, eid)
+    override = a['show_explanations']
+    snapshot_exam_settings(
+        c,
+        eid,
+        practice=practice,
+        explanations=variant['show_explanations'] if override is None else override,
+    )
     c.executemany(
         'INSERT INTO answers(exam_id,pool,task_id) VALUES(?,?,?)',
         [(eid, t['pool'], t['task_id']) for t in tasks],

@@ -3529,6 +3529,43 @@
         "summary": "Set Expected"
       }
     },
+    "/api/admin/tasks/{tid}/explanation": {
+      "put": {
+        "operationId": "edit_explanation_api_admin_tasks__tid__explanation_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tid",
+            "required": true,
+            "schema": {
+              "title": "Tid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Explanation"
+      }
+    },
     "/api/admin/tasks/{tid}/toggle": {
       "post": {
         "operationId": "toggle_task_api_admin_tasks__tid__toggle_post",

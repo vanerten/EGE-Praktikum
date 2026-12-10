@@ -4,6 +4,18 @@ import time
 from fastapi import HTTPException
 
 
+def explanation_policy(value):
+    if value is not None and type(value) is not bool:
+        raise HTTPException(400, 'Выберите режим показа пояснений')
+    return value
+
+
+def solution_explanation(value):
+    if not isinstance(value, str) or len(value) > 20000:
+        raise HTTPException(400, 'Пояснение должно содержать до 20 000 символов')
+    return value.strip()
+
+
 def practice_slots(tasks):
     """Сохранить прежние ключи; повторения получают свободный ключ через 27.
 
@@ -45,6 +57,7 @@ def validate_practice_links(c, selected):
 
 
 def create_practice_variant(c, v, issue_variant_code):
+    explanations = explanation_policy(v.get('show_explanations'))
     ids = v.get('task_ids')
     duration = v.get('duration', 60)
     title = v.get('title', '')
@@ -74,8 +87,8 @@ def create_practice_variant(c, v, issue_variant_code):
     validate_practice_links(c, selected)
     code = issue_variant_code(c)
     vid = c.execute(
-        'INSERT INTO fixed_variants(title,duration,created,variant_code,practice) VALUES(?,?,?,?,1)',
-        ('Подготовка: ' + title.strip(), duration, time.time(), code),
+        'INSERT INTO fixed_variants(title,duration,created,variant_code,practice,show_explanations) VALUES(?,?,?,?,1,?)',
+        ('Подготовка: ' + title.strip(), duration, time.time(), code, explanations),
     ).lastrowid
     c.executemany(
         'INSERT INTO fixed_variant_tasks VALUES(?,?,?)',

@@ -4,6 +4,48 @@ import zipfile
 from test_scoring import setup
 
 
+def test_explanations_are_only_sent_for_enabled_practice(tmp_path, monkeypatch):
+    app, teacher, student, headers = setup(tmp_path, monkeypatch)
+    task = next(t for t in teacher.get('/api/admin').json()['tasks'] if t['pool'] == 13)
+    explanation = 'Сначала найдите адрес сети.'
+    endpoint = f'/api/admin/tasks/{task["id"]}/explanation'
+    assert (
+        student.put(
+            endpoint, json={'solution_explanation': explanation}, headers=headers
+        ).status_code
+        == 403
+    )
+    assert teacher.put(
+        endpoint, json={'solution_explanation': explanation}, headers=headers
+    ).is_success
+    conduct = teacher.get('/api/admin/preferences').json()['config']['conduct']
+    conduct['show_explanations'] = True
+    assert teacher.put('/api/admin/preferences/conduct', json=conduct, headers=headers).is_success
+
+    def answer(eid):
+        response = student.get('/api/exam', params={'exam_id': eid}).json()
+        return next(a for a in response['answers'] if a['pool'] == 13)
+
+    training = student.post('/api/training/start', json={'pools': [13]}, headers=headers)
+    assert answer(training.json()['exam_id'])['solution_explanation'] == explanation
+    ordinary = student.post('/api/start', json={}, headers=headers).json()['exam_id']
+    assert 'solution_explanation' not in answer(ordinary)
+    student.post('/api/finish', params={'exam_id': ordinary}, json={}, headers=headers)
+    for policy, visible in ((False, False), (True, True)):
+        variant = teacher.post(
+            '/api/admin/practice',
+            json={'title': 'Подготовка', 'task_ids': [task['id']], 'show_explanations': policy},
+            headers=headers,
+        ).json()
+        started = student.post(
+            '/api/fixed-variants/start',
+            json={'variant_code': variant['variant_code']},
+            headers=headers,
+        ).json()['exam_id']
+        assert ('solution_explanation' in answer(started)) is visible
+        student.post('/api/finish', params={'exam_id': started}, json={}, headers=headers)
+
+
 def test_practice_subset(tmp_path, monkeypatch):
     app, teacher, student, h = setup(tmp_path, monkeypatch)
     tasks = teacher.get('/api/admin').json()['tasks']

@@ -272,8 +272,11 @@ body.python-docked .exam-navigation button{margin:0;padding:6px 8px}
 body.python-docked .exam-navigation #toggle-exam-pools{display:inline-block}
 body.python-docked .exam-navigation .exam-pools{display:none;order:2;flex-basis:100%}
 body.python-docked .exam-navigation .exam-pools.expanded{display:block}
+.work-row-actions{align-items:center}
 .work-more summary{padding:7px 10px;white-space:nowrap}
-.work-more[open] button{display:block;margin:4px 0}
+.work-more[open]{display:flex;align-items:center;gap:8px}
+.work-more[open]::details-content{display:flex;align-items:center;gap:8px}
+.work-more button{flex:none;white-space:nowrap}
 .probnik-dialog fieldset{margin-block:12px;padding:12px}
 .result-publication{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .result-publication p{margin:4px 0}

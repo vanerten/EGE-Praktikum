@@ -16,6 +16,7 @@ DEFAULTS = {
         'show_reference': True,
         'python': True,
         'notes': True,
+        'show_explanations': False,
         'pause_on_logout': False,
         'warning_minutes': [10, 5, 1],
     },
@@ -41,7 +42,7 @@ def validate_section(section, values):
         ):
             raise HTTPException(400, 'Автокопии: период 1–168 часов, хранение 1–50 копий')
     elif section == 'conduct':
-        values = {'pause_on_logout': False} | values
+        values = {'pause_on_logout': False, 'show_explanations': False} | values
         if values.get('release') not in ('immediate', 'session', 'teacher') or any(
             type(values.get(key)) is not bool
             for key in (
@@ -50,6 +51,7 @@ def validate_section(section, values):
                 'show_reference',
                 'python',
                 'notes',
+                'show_explanations',
                 'pause_on_logout',
             )
         ):
@@ -67,10 +69,15 @@ def validate_section(section, values):
     return {key: values[key] for key in DEFAULTS[section]}
 
 
-def snapshot_exam_settings(c, eid):
+def snapshot_exam_settings(c, eid, *, practice=False, explanations=None):
+    conduct = load_preferences(c)['conduct']
+    if not practice:
+        conduct['show_explanations'] = False
+    elif explanations is not None:
+        conduct['show_explanations'] = bool(explanations)
     c.execute(
         'UPDATE exams SET scoring_snapshot=?,exam_options=? WHERE id=?',
-        (json.dumps(load_scoring(c)), json.dumps(load_preferences(c)['conduct']), eid),
+        (json.dumps(load_scoring(c)), json.dumps(conduct), eid),
     )
 
 

@@ -3,7 +3,7 @@
 import time
 
 from fastapi import APIRouter, HTTPException, Request
-from practice import practice_slots, validate_practice_links
+from practice import explanation_policy, practice_slots, validate_practice_links
 
 
 def build_variant_router(connect, authenticate, issue_code, remove_unused_files, cleanup_files):
@@ -24,6 +24,9 @@ def build_variant_router(connect, authenticate, issue_code, remove_unused_files,
         with connect() as c:
             c.execute('BEGIN IMMEDIATE')
             old = current(c, vid, values)
+            explanations = old['show_explanations']
+            if old['practice'] and 'show_explanations' in values:
+                explanations = explanation_policy(values['show_explanations'])
             title, duration, ids = (
                 values.get('title'),
                 values.get('duration'),
@@ -90,6 +93,7 @@ def build_variant_router(connect, authenticate, issue_code, remove_unused_files,
                 title.strip() == old['title']
                 and duration == old['duration']
                 and selected == previous
+                and explanations == old['show_explanations']
             ):
                 return {
                     'id': vid,
@@ -105,14 +109,14 @@ def build_variant_router(connect, authenticate, issue_code, remove_unused_files,
             if protected:
                 code = issue_code(c)
                 target = c.execute(
-                    'INSERT INTO fixed_variants(title,duration,created,variant_code,practice) VALUES(?,?,?,?,?)',
-                    (title.strip(), duration, time.time(), code, old['practice']),
+                    'INSERT INTO fixed_variants(title,duration,created,variant_code,practice,show_explanations) VALUES(?,?,?,?,?,?)',
+                    (title.strip(), duration, time.time(), code, old['practice'], explanations),
                 ).lastrowid
             else:
                 target, code = vid, old['variant_code']
                 c.execute(
-                    'UPDATE fixed_variants SET title=?,duration=? WHERE id=?',
-                    (title.strip(), duration, vid),
+                    'UPDATE fixed_variants SET title=?,duration=?,show_explanations=? WHERE id=?',
+                    (title.strip(), duration, explanations, vid),
                 )
                 c.execute('DELETE FROM fixed_variant_tasks WHERE variant_id=?', (vid,))
             c.executemany(
