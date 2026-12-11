@@ -55,6 +55,58 @@ def test_bounded_lists_and_student_history(tmp_path, monkeypatch):
         assert teacher.get(endpoint + '/exams?' + query).status_code == 422
 
 
+def test_student_history_pages_preserve_active_work_and_draft_cleanup(tmp_path, monkeypatch):
+    app, _, student, h = setup(tmp_path, monkeypatch)
+    original = seed_history(app, student, h, count=13)
+    with app.db() as c:
+        oldest = c.execute('SELECT MIN(id) FROM exams WHERE finished IS NOT NULL').fetchone()[0]
+        c.execute('UPDATE exams SET finished=? WHERE id=?', (time.time() - 17 * 86400, oldest))
+
+    first = student.get('/api/my-exams?history_page=1').json()
+    last = student.get('/api/my-exams?history_page=99').json()
+    assert first['history'] == {
+        'page': 1,
+        'pages': 2,
+        'started': 13,
+        'completed': 12,
+        'expired_exam_ids': [oldest],
+    }
+    assert last['history']['page'] == 2
+    active = original['id']
+    first_ids = {e['id'] for e in first['exams']}
+    last_ids = {e['id'] for e in last['exams']}
+    assert len(first_ids) == 11 and len(last_ids) == 3
+    assert first_ids & last_ids == {active}
+    assert oldest in last_ids
+    all_exams = student.get('/api/my-exams').json()['exams']
+    for page, page_ids in ((first, first_ids), (last, last_ids)):
+        actual = [{k: v for k, v in e.items() if k != 'remaining'} for e in page['exams']]
+        expected = [
+            {k: v for k, v in e.items() if k != 'remaining'}
+            for e in all_exams
+            if e['id'] in page_ids
+        ]
+        assert actual == expected
+
+
+def test_answered_counts_accept_code_output_only_for_code_tasks(tmp_path, monkeypatch):
+    app, teacher, student, h = setup(tmp_path, monkeypatch)
+    exam_id = student.post('/api/start', json={}, headers=h).json()['exam_id']
+    with app.db() as c:
+        for pool, kind, output in ((1, 'code', '42'), (2, 'short', '42'), (3, 'code', '\t\u2003')):
+            c.execute(
+                'UPDATE tasks SET kind=? WHERE id=(SELECT task_id FROM answers WHERE exam_id=? AND pool=?)',
+                (kind, exam_id, pool),
+            )
+            c.execute(
+                'UPDATE answers SET program_output=? WHERE exam_id=? AND pool=?',
+                (output, exam_id, pool),
+            )
+    assert student.get('/api/my-exams').json()['exams'][0]['answered'] == 1
+    assert teacher.get('/api/admin').json()['exams'][0]['answered'] == 1
+    assert teacher.get('/api/admin/lists/exams').json()['exams'][0]['answered'] == 1
+
+
 def test_work_filters_class_subgroup_and_pagination(tmp_path, monkeypatch):
     app, teacher, student, h = setup(tmp_path, monkeypatch)
     original = seed_history(app, student, h, count=12)

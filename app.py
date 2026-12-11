@@ -49,7 +49,7 @@ from task_metadata import metadata_values, save_metadata
 from practice import create_practice_variant, explanation_policy, solution_explanation
 from routes_variants import build_variant_router
 from feedback import build_feedback_router, review_comment
-from data_access import answers_by_exam
+from data_access import ANSWERED_COUNT, answers_by_exam, batches
 from exam_sessions import build_exam_session_router
 from readiness import check_ready
 from schema import initialize as initialize_schema
@@ -938,29 +938,61 @@ async def save_notes(eid: int, request: Request):
 
 
 @app.get('/api/my-exams')
-def my_exams(request: Request):
+def my_exams(request: Request, history_page: int | None = Query(None, ge=1)):
     u = user(request)
+    history = None
+    counts_sql = (
+        f'(SELECT COUNT(*) FROM answers WHERE exam_id=e.id) total, {ANSWERED_COUNT} answered'
+    )
+    counts_columns = f', {counts_sql}' if history_page is None else ''
     with db() as c:
+        # Keep page selection and answer counts on the same snapshot during teacher edits.
+        c.execute('BEGIN')
         now = time.time()
         rows = c.execute(
-            """
-            SELECT e.*, s.status AS session_status, s.ends_at AS session_ends_at,
-                (SELECT COUNT(*) FROM answers WHERE exam_id=e.id) total,
-                (SELECT COUNT(*) FROM answers a WHERE a.exam_id=e.id AND a.text<>'') answered
+            f"""
+            SELECT e.*, s.status AS session_status, s.ends_at AS session_ends_at {counts_columns}
             FROM exams e LEFT JOIN exam_sessions s ON s.id=e.session_id
             WHERE e.user_id=? ORDER BY e.started DESC,e.id DESC
             """,
             (u['id'],),
         ).fetchall()
         settings = dict(c.execute('SELECT * FROM settings').fetchone())
-        result = []
-        scoring = load_scoring(c)
-        for row in rows:
-            e = dict(row)
-            session = {'status': e.pop('session_status'), 'ends_at': e.pop('session_ends_at')}
+        result = [dict(row) for row in rows]
+        for e in result:
             e['closed'] = exam_closed(e, now)
             ended_at = e['finished'] or (e['deadline'] if e['closed'] else None)
             e['local_drafts_expired'] = bool(ended_at and now - ended_at >= 16 * 86400)
+        if history_page is not None:
+            completed = [e for e in result if e['closed']]
+            page_size = 10
+            pages = max(1, (len(completed) + page_size - 1) // page_size)
+            page = min(history_page, pages)
+            offset = (page - 1) * page_size
+            history = {
+                'page': page,
+                'pages': pages,
+                'started': len(result),
+                'completed': len(completed),
+                'expired_exam_ids': [e['id'] for e in result if e['local_drafts_expired']],
+            }
+            visible_ids = {e['id'] for e in completed[offset : offset + page_size]}
+            result = [e for e in result if not e['closed'] or e['id'] in visible_ids]
+            counts = {}
+            for batch in batches(e['id'] for e in result):
+                placeholders = ','.join('?' for _ in batch)
+                counts.update(
+                    (row['id'], dict(row))
+                    for row in c.execute(
+                        f'SELECT e.id, {counts_sql} FROM exams e WHERE e.id IN ({placeholders})',
+                        batch,
+                    )
+                )
+            for e in result:
+                e.update(counts[e['id']])
+        scoring = load_scoring(c)
+        for e in result:
+            session = {'status': e.pop('session_status'), 'ends_at': e.pop('session_ends_at')}
             e['status'] = (
                 'Разрешено продолжить'
                 if not e['closed'] and e['paused_remaining'] is None and e['resume_count']
@@ -970,7 +1002,6 @@ def my_exams(request: Request):
             e['results_available'] = published(
                 c, e, now, session=session if session['status'] else None
             )
-            result.append(e)
         answer_groups = answers_by_exam(
             c, (e['id'] for e in result if e['closed'] and e['results_available'])
         )
@@ -1024,6 +1055,7 @@ def my_exams(request: Request):
         'assignments': assignments,
         'exam_open': bool(settings['exam_open']),
         'deleted_exam_ids': deleted_exam_ids,
+        **({'history': history} if history is not None else {}),
     }
 
 
@@ -1282,7 +1314,7 @@ def admin(request: Request):
         exams = [
             dict(e)
             for e in c.execute(
-                "SELECT e.*,(SELECT COUNT(*) FROM answers WHERE exam_id=e.id) total,u.name,u.first_name,u.last_name,(SELECT COUNT(*) FROM answers a WHERE a.exam_id=e.id AND (a.text<>'' OR a.program_output<>'')) answered FROM exams e JOIN users u ON u.id=e.user_id ORDER BY e.id DESC"
+                f'SELECT e.*,(SELECT COUNT(*) FROM answers WHERE exam_id=e.id) total,u.name,u.first_name,u.last_name,{ANSWERED_COUNT} answered FROM exams e JOIN users u ON u.id=e.user_id ORDER BY e.id DESC'
             )
         ]
         for e in exams:
@@ -1317,7 +1349,7 @@ def students(request: Request):
         ).fetchall()
         exams = {r['id']: [] for r in rows}
         for e in c.execute(
-            "SELECT (SELECT COUNT(*) FROM answers WHERE exam_id=e.id) total,e.id,e.user_id,e.started,e.deadline,e.finished,e.mode,e.paused_remaining,e.resume_count,e.variant_title,(SELECT COUNT(*) FROM answers a WHERE a.exam_id=e.id AND (a.text<>'' OR a.program_output<>'')) AS answered FROM exams e JOIN users u ON u.id=e.user_id WHERE u.role='student' ORDER BY e.started DESC,e.id DESC"
+            f"SELECT (SELECT COUNT(*) FROM answers WHERE exam_id=e.id) total,e.id,e.user_id,e.started,e.deadline,e.finished,e.mode,e.paused_remaining,e.resume_count,e.variant_title,{ANSWERED_COUNT} AS answered FROM exams e JOIN users u ON u.id=e.user_id WHERE u.role='student' ORDER BY e.started DESC,e.id DESC"
         ):
             exams[e['user_id']].append(dict(e) | {'status': exam_status(e)})
     return {

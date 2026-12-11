@@ -62,7 +62,7 @@ function queueSave(pool,payload,rev){
    const entry=dirty.get(pool);
    if(entry?.exam_id===payload.exam_id&&entry.rev===rev){
     dirty.delete(pool);
-    if(answer)answer.savedAnswer=!!payload.text.trim();
+    if(answer)answer.savedAnswer=hasAnswer(payload,answer.kind);
     if(typeof removeDraft==='function')removeDraft(payload.exam_id,pool,rev);
    }else if(entry?.exam_id===payload.exam_id&&answer){
     entry.base_revision=answer.answer_revision;
@@ -163,7 +163,7 @@ function confirmFinish(){
    retry.disabled=saving;
    confirm.disabled=saving||!isCurrent();
    if(!isCurrent())return;
-   const unanswered=examData.answers.filter(a=>!a.text?.trim()&&!(a.kind==='code'&&a.program_output?.trim()));
+   const unanswered=examData.answers.filter(a=>!hasAnswer(a));
    const flagged=examData.answers.filter(a=>a.flagged);
    const filled=examData.answers.length-unanswered.length;
    const html='<p><strong>С ответом: '+filled+' из '+examData.answers.length+'</strong> · Без ответа: '+unanswered.length+'</p>'+

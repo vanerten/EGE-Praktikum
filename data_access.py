@@ -5,6 +5,43 @@ from collections.abc import Iterable
 import sqlite3
 
 QUERY_BATCH_SIZE = 400
+# Match String.trim() in the student interface, including empty table separators.
+ANSWER_WHITESPACE = (
+    9,
+    10,
+    11,
+    12,
+    13,
+    32,
+    160,
+    5760,
+    *range(8192, 8203),
+    8232,
+    8233,
+    8239,
+    8287,
+    12288,
+    65279,
+)
+ANSWER_WHITESPACE_CHARS = ''.join(map(chr, ANSWER_WHITESPACE))
+SQL_ANSWER_WHITESPACE = ','.join(map(str, ANSWER_WHITESPACE))
+ANSWERED_COUNT = f"""
+    (SELECT COUNT(*) FROM answers a
+     WHERE a.exam_id=e.id AND (
+        trim(a.text, char({SQL_ANSWER_WHITESPACE}))<>''
+        OR (trim(a.program_output, char({SQL_ANSWER_WHITESPACE}))<>''
+            AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=a.task_id AND t.kind='code'))
+     ))
+"""
+
+
+def has_answer(answer):
+    return bool(
+        answer['text'].strip(ANSWER_WHITESPACE_CHARS)
+        or (answer['kind'] == 'code' and answer['program_output'].strip(ANSWER_WHITESPACE_CHARS))
+    )
+
+
 ANSWER_COLUMNS = """
     a.exam_id, a.pool, a.task_id, a.text, a.program_output, a.score,
     a.recheck_expected, a.recheck_rules,

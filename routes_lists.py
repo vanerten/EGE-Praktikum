@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from data_access import answers_by_exam, files_by_task
+from data_access import answers_by_exam, files_by_task, has_answer
 from answer_rules import answer_references
 from scoring import TASK_COUNT, evaluate, load_scoring, needs_manual_review
 from preferences import exam_scoring
@@ -251,7 +251,7 @@ def build_lists_router(connect, authenticate, checked_answer, exam_closed, file_
             graded = [checked_answer(a) for a in answers.get(row['id'], [])]
             row['closed'] = exam_closed(row)
             row['total'] = len(graded)
-            row['answered'] = sum(bool(a['text'] or a['program_output']) for a in graded)
+            row['answered'] = sum(map(has_answer, graded))
             row['scoring'] = evaluate(graded, exam_scoring(row, config), row['closed'])
             row['status'] = exam_status(row)
             if row['mode'] == 'training':

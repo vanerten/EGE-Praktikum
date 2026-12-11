@@ -83,11 +83,21 @@ document.querySelector('#student-register').onsubmit=run(async e=>{
 document.querySelector('#teacher-login').onsubmit=run(async e=>{await api('/login',Object.fromEntries(new FormData(e.target)));await boot()});}
 
 document.querySelector('#logout').onclick=run(async()=>{if(me.role==='student'){stopPython();await flushForNavigation();if(typeof closeNotes==='function')await closeNotes()}await api('/logout',{});location.reload()});
-async function studentHome(){
+let studentHistoryPage=1,studentViewPending=0;
+const studentHomePath=page=>'/my-exams?history_page='+page;
+const studentHomeSnapshot=data=>JSON.stringify(data,(key,value)=>key==='remaining'?undefined:value);
+async function studentHome({page=studentHistoryPage,loaded=null,focusHistory=false}={}){
 const generation=++studentViewGeneration;
-stopPython();if(dirty.size)await flushForNavigation();
-const data=await api('/my-exams');if(generation!==studentViewGeneration)return;
-if(typeof cleanLocalWorkData==='function')cleanLocalWorkData(data.exams,data.deleted_exam_ids);
+studentViewPending=generation;
+let data;
+try{
+ stopPython();if(dirty.size)await flushForNavigation();
+ data=loaded??await api(studentHomePath(page));
+}finally{if(studentViewPending===generation)studentViewPending=0}
+if(generation!==studentViewGeneration)return;
+const history=data.history;
+studentHistoryPage=history?.page??1;
+if(typeof cleanLocalWorkData==='function')cleanLocalWorkData(data.exams,data.deleted_exam_ids,history?.expired_exam_ids);
 stopBackgroundJob('heartbeat');dirty.clear();closePythonWorkspace();if(typeof closeNotes==='function')closeNotes();clearInterval(timer);
 const ongoing=data.exams.filter(e=>!e.closed),completed=data.exams.filter(e=>e.closed);
 const active=ongoing.some(e=>e.mode!=='training');
@@ -99,25 +109,35 @@ ${data.sessions?.length?`<h3>Назначенные сессии</h3>${data.sess
 ${data.assignments?.length?`<h3>Назначенные подборки</h3>${data.assignments.map(assignment=>`<article class="card"><h4>${esc(assignment.title)}</h4><p>${assignment.duration?assignment.duration+' мин. Таймер начнётся при открытии.':'Без ограничения времени.'}</p><button data-start-assignment="${assignment.id}" ${active?'disabled':''}>Начать подборку</button>${active?'<p class="muted">Сначала завершите текущий экзамен.</p>':''}</article>`).join('')}`:''}
 <div class="exam-choices"><div class="card"><h3>Фиксированный вариант по коду</h3><p>Введите шестизначный код, выданный учителем. Предварительное назначение не требуется.</p><form id="fixed-code-start"><label>Код варианта — 6 цифр<input name="variant_code" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required autocomplete="off"></label><button>Открыть вариант по коду</button></form><p class="muted">Это код варианта, а не ваш пятизначный код входа. Если для варианта задан лимит времени, таймер начинается при первом открытии. Повторный ввод открывает ту же работу.</p></div><div class="card"><h3>Случайный вариант</h3><p>По одному случайному заданию из каждого из 27 пулов.</p>${data.exam_open&&!active?'<button id="start-new-exam">Начать случайный вариант</button>':`<p class="muted">${active?'Продолжите или завершите текущую работу.':'Начало случайных вариантов закрыто учителем.'}</p>`}</div></div>
 <details><summary>Самостоятельная тренировка без таймера</summary><form id="start-training"><p>Выберите нужные номера. Можно проверять и исправлять ответы до завершения тренировки. Результаты учитываются отдельно от экзаменов.</p><div class="training-pools">${Array.from({length:27},(_,i)=>`<label><input name="pools" type="checkbox" value="${i+1}"> №${i+1}</label>`).join('')}</div><button>Начать тренировку</button></form></details>
-<h3>История работ</h3><p class="muted">Начато работ: <strong>${data.exams.length}</strong> · Завершено: <strong>${completed.length}</strong></p><button id="refresh-my-exams" class="secondary">Обновить список</button>
+<h3 id="student-history-title" tabindex="-1">История работ</h3><p class="muted">Начато работ: <strong>${history?.started??data.exams.length}</strong> · Завершено: <strong>${history?.completed??completed.length}</strong></p><button id="refresh-my-exams" class="secondary">Обновить список</button>
+${history?.pages>1?`<nav aria-label="Страницы истории работ"><button type="button" class="secondary" data-history-page="${history.page-1}" ${history.page===1?'disabled':''}>← Назад</button> <span>Страница ${history.page} из ${history.pages}</span> <button type="button" class="secondary" data-history-page="${history.page+1}" ${history.page===history.pages?'disabled':''}>Далее →</button></nav>`:''}
 ${completed.length?completed.map(workCard).join(''):'<p class="muted">Завершённых работ пока нет.</p>'}</section>`;
 document.querySelector('#start-training').onsubmit=run(async e=>{const result=await api('/training/start',{pools:new FormData(e.target).getAll('pools').map(Number)});current=1;await student(result.exam_id)});document.querySelector('#refresh-my-exams').onclick=run(studentHome);document.querySelector('#copy-own-code').onclick=run(async()=>{await copyDisplayedValue(document.querySelector('.student-account-code').textContent,document.querySelector('.student-account-code'));notice('Код скопирован')});document.querySelectorAll('[data-start-session]').forEach(button=>button.onclick=run(async()=>{const result=await api('/exam-sessions/'+button.dataset.startSession+'/start',{});current=1;await student(result.exam_id)}));
 document.querySelectorAll('[data-start-assignment]').forEach(button=>button.onclick=run(async()=>{button.disabled=true;try{const result=await api('/assignments/'+button.dataset.startAssignment+'/start',{});current=1;await student(result.exam_id)}finally{button.disabled=false}}));
 document.querySelectorAll('[data-open-exam]').forEach(button=>button.onclick=run(async()=>{current=Number(button.dataset.reviewPool)||1;const id=+button.dataset.openExam;if(data.exams.some(e=>e.id===id&&e.paused_remaining!=null))await api('/exams/'+id+'/continue',{});await student(id)}));
 const start=document.querySelector('#start-new-exam');if(start)start.onclick=run(async()=>{start.disabled=true;try{const result=await api('/start?new=true',{});current=1;await student(result.exam_id)}finally{start.disabled=false}});
 document.querySelector('#fixed-code-start').onsubmit=run(async event=>{const form=event.target,button=form.querySelector('button');button.disabled=true;try{const result=await api('/fixed-variants/start',Object.fromEntries(new FormData(form)));current=1;await student(result.exam_id)}finally{button.disabled=false}});
-const snapshot=JSON.stringify(data),homeElement=document.querySelector('.student-account');
+document.querySelectorAll('[data-history-page]').forEach(button=>button.onclick=run(()=>studentHome({page:Number(button.dataset.historyPage),focusHistory:true})));
+if(focusHistory)document.querySelector('#student-history-title')?.focus();
+const snapshot=studentHomeSnapshot(data),homeElement=document.querySelector('.student-account');
+const canRefresh=()=>!studentViewPending&&me?.role==='student'&&document.querySelector('.student-account')===homeElement&&!document.activeElement?.closest('#fixed-code-start, #start-training');
 startBackgroundJob('home',async()=>{
- const latest=await api('/my-exams');const stable=value=>JSON.stringify(value,(key,val)=>key==='remaining'?undefined:val);
- if(document.querySelector('.student-account')===homeElement&&!document.activeElement?.closest('#fixed-code-start')&&stable(latest)!==stable(JSON.parse(snapshot)))await studentHome();
-},10000,()=>me?.role==='student'&&!!document.querySelector('.student-account')&&!document.activeElement?.closest('#fixed-code-start'));
+ const refreshGeneration=studentViewGeneration;
+ const latest=await api(studentHomePath(studentHistoryPage));
+ if(refreshGeneration===studentViewGeneration&&canRefresh()&&studentHomeSnapshot(latest)!==snapshot)await studentHome({loaded:latest});
+},10000,canRefresh);
 
 }
 async function student(examId){
 const generation=++studentViewGeneration;
-await pending.catch(()=>{});if(generation!==studentViewGeneration)return;
-const id=typeof examId==='number'?examId:examData?.exam?.id;
-const next=await api('/exam'+(id?'?exam_id='+id:''));if(generation!==studentViewGeneration)return;
+studentViewPending=generation;
+let next;
+try{
+ await pending.catch(()=>{});if(generation!==studentViewGeneration)return;
+ const id=typeof examId==='number'?examId:examData?.exam?.id;
+ next=await api('/exam'+(id?'?exam_id='+id:''));
+}finally{if(studentViewPending===generation)studentViewPending=0}
+if(generation!==studentViewGeneration)return;
 stopBackgroundJob('home');stopBackgroundJob('heartbeat');clearInterval(timer);pending=Promise.resolve();
 examData=next;if(examData.exam&&typeof restoreLocalDrafts==='function'){dirty.clear();restoreLocalDrafts();}if(!examData.exam){await studentHome();return}
 renderExam();let ends=performance.now()+examData.exam.remaining*1000;
@@ -134,7 +154,8 @@ startBackgroundJob('heartbeat',async({resumed})=>{
 if(examUntimed(examData.exam))return;timer=setInterval(()=>{examData.exam.remaining=Math.max(0,(ends-performance.now())/1000);if(typeof warnExamTime==='function')warnExamTime(examData.exam);for(const selector of ['#time','#python-time']){const el=document.querySelector(selector);if(el)el.textContent=formatTime(examData.exam.remaining)}if(examData.exam.remaining<=0&&!examData.exam.closed){examData.exam.closed=true;stopPython('Время экзамена истекло');dirty.clear();clearTimeout(saveTimer);notice('Время истекло. Работа завершена.');renderExam()}},1000)
 }
 function formatTime(n){n=Math.floor(n);return `${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`}
-function taskColor(answer){if(examData.exam.closed||examData.exam.mode==='training'){if(answer.check_result==='correct')return 'correct';if(['incorrect','empty'].includes(answer.check_result))return 'incorrect'}return (answer.savedAnswer??!!answer.text?.trim())?'answered':''}
+function hasAnswer(answer, kind=answer.kind){return !!(answer.text?.trim()||(kind==='code'&&answer.program_output?.trim()))}
+function taskColor(answer){if(examData.exam.closed||examData.exam.mode==='training'){if(answer.check_result==='correct')return 'correct';if(['incorrect','empty'].includes(answer.check_result))return 'incorrect'}return (answer.savedAnswer??hasAnswer(answer))?'answered':''}
 function labelTaskButton(button,answer){
  const status={answered:'отвечено',correct:'верно',incorrect:'неверно'}[taskColor(answer)];
  button.setAttribute('aria-label',['Задание '+taskNumber(answer.pool),status,answer.flagged?'вернуться позже':null].filter(Boolean).join(', '));

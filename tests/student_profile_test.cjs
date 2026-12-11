@@ -18,12 +18,17 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/teacher-lists.js'
  const profile=node('#students-panel').innerHTML;
  for(const text of ['Иванова Анна','01234','Дата регистрации','Работа №9','data-student-time="9"','data-student-result="9"','data-replace-code="7"','data-delete-student="7"','back-students'])assert(profile.includes(text),text);
  let home={exam_open:false,exams:[{id:9,started:1,closed:true,remaining:0,status:'Завершена',incorrect_pools:[]}]};
- context.getHome=()=>home;
+ let homeReads=0;
+ context.getHome=()=>{homeReads++;return home};
  call("me={role:'student',first_name:'Анна',last_name:'Иванова',access_code:'01234'};api=async()=>getHome()");
  await call('studentHome()');
  assert(!node('#root').innerHTML.includes('>Продолжить</button>'));
+ call("api=async()=>{throw Error('offline')}");
+ await assert.rejects(call('studentHome()'),/offline/);
+ call('api=async()=>getHome()');
  home={exam_open:false,exams:[{id:9,started:1,closed:false,remaining:600,status:'Разрешено продолжить'}]};
  await call("runBackgroundJob('home',{force:true})");
+ assert.equal(homeReads,2);
  assert(node('#root').innerHTML.includes('>Продолжить</button>'));
  assert(node('#root').innerHTML.includes('Завершено: <strong>0</strong>'));
  console.log('Student profile, work controls and automatic resume refresh: OK');

@@ -4286,6 +4286,25 @@
     "/api/my-exams": {
       "get": {
         "operationId": "my_exams_api_my_exams_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "history_page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "History Page"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4294,6 +4313,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "My Exams"

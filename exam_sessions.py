@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from backups import create_backup
 from preferences import snapshot_exam_settings
+from data_access import ANSWERED_COUNT
 from readiness import check_ready
 
 
@@ -206,7 +207,7 @@ def build_exam_session_router(data, db, user):
             if not s:
                 raise HTTPException(404, 'Сессия не найдена')
             rows = c.execute(
-                "SELECT u.id,u.name,e.id AS exam_id,e.started,e.deadline,e.finished,e.last_saved,e.last_seen,(SELECT COUNT(*) FROM answers a WHERE a.exam_id=e.id AND (LENGTH(TRIM(a.text,char(9)||char(10)||char(13)||' '))>0 OR a.program_output<>'')) answered,(SELECT COUNT(*) FROM answers WHERE exam_id=e.id) total FROM exam_session_members m JOIN users u ON u.id=m.user_id LEFT JOIN exams e ON e.id=m.exam_id WHERE m.session_id=? ORDER BY u.last_name,u.first_name,u.id",
+                f'SELECT u.id,u.name,e.id AS exam_id,e.started,e.deadline,e.finished,e.last_saved,e.last_seen,{ANSWERED_COUNT} answered,(SELECT COUNT(*) FROM answers WHERE exam_id=e.id) total FROM exam_session_members m JOIN users u ON u.id=m.user_id LEFT JOIN exams e ON e.id=m.exam_id WHERE m.session_id=? ORDER BY u.last_name,u.first_name,u.id',
                 (sid,),
             ).fetchall()
             result = []

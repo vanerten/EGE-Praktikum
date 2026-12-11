@@ -1400,17 +1400,25 @@ def test_student_browser_removes_expired_and_deleted_work_drafts(
     page.evaluate("keys => keys.forEach(key => localStorage.setItem(key, '{}'))", [*keys, flag_key])
     with sqlite3.connect(browser_data / 'data/exam.db') as c:
         c.execute('UPDATE exams SET finished=? WHERE id=?', (time.time() - 16 * 86400 - 1, work))
+        c.executemany(
+            'INSERT INTO exams(user_id,started,deadline,finished) VALUES(?,?,?,?)',
+            [(user_id, exam['started'] + 1, time.time(), time.time()) for _ in range(10)],
+        )
     page.locator('#back-my-exams').click()
     expect(page.locator('.student-account')).to_be_visible()
+    heading = page.get_by_role('heading', name=re.compile(f'Работа №{work} ·'))
+    expect(heading).to_have_count(0)
     assert page.evaluate('keys => keys.map(key => localStorage.getItem(key))', keys) == [None, None]
     assert page.evaluate('key => localStorage.getItem(key)', flag_key) == '{}'
+    page.get_by_role('button', name='Далее →').click()
+    expect(heading).to_be_visible()
     with httpx.Client(base_url=browser_server, trust_env=False) as teacher:
         teacher.post('/api/login', json={'login': 'teacher', 'password': TEACHER_PASSWORD})
         assert teacher.delete(
             f'/api/admin/exams/{work}', headers={'X-Requested-With': 'EGE'}
         ).is_success
     page.locator('#refresh-my-exams').click()
-    expect(page.get_by_role('heading', name=re.compile(f'Работа №{work} ·'))).to_have_count(0)
+    expect(heading).to_have_count(0)
     assert page.evaluate('key => localStorage.getItem(key)', flag_key) is None
 
 

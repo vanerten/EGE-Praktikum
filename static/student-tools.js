@@ -5,8 +5,8 @@ function writeToolValue(key,value){try{localStorage.setItem(key,JSON.stringify(v
 function readDraft(eid,pool){const v=readToolValue(toolKey('draft',eid)+':'+pool,null);return v&&v.exam_id===eid&&typeof v.text==='string'?v:null}
 function storeDraft(pool,payload,rev){if(!me?.id)return;const a=examData?.exam?.id===payload.exam_id?examData.answers.find(a=>a.pool===pool):null;const saved=writeToolValue(toolKey('draft',payload.exam_id)+':'+pool,{...payload,rev,base_revision:payload.base_revision??a?.answer_revision??0,task_id:a?.task_id??payload.task_id,updated_at:Date.now()});toolsStatus();return saved}
 function removeDraft(eid,pool,rev){const draft=readDraft(eid,pool);if(draft&&(rev===undefined||draft.rev===rev))try{localStorage.removeItem(toolKey('draft',eid)+':'+pool)}catch{}}
-function cleanLocalWorkData(exams,deletedIds=[]){
- const expired=new Set(exams.filter(exam=>exam.local_drafts_expired).map(exam=>exam.id));
+function cleanLocalWorkData(exams,deletedIds=[],expiredIds){
+ const expired=new Set(expiredIds??exams.filter(exam=>exam.local_drafts_expired).map(exam=>exam.id));
  const deleted=new Set(deletedIds);
  if(!expired.size&&!deleted.size)return;
  const prefix=new RegExp('^ege-(draft|notes|flags):'+me.id+':(\\d+)(?::\\d+)?$');
