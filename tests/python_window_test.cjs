@@ -23,6 +23,18 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/python-runner.js'
 const call=code=>vm.runInContext(code,context),flush=()=>{while(pending.length)pending.shift()()};
 assert.equal(call(`pythonErrorLine('  File "ege-solution.py", line 2\\n  File "ege-solution.py", line 18\\n  File "/work/helper.py", line 8')`),18);
 assert.equal(call(`pythonErrorLine('  File "/work/helper.py", line 8')`),null);
+const trace='PythonError: Traceback (most recent call last):\n';
+const frame='  File "ege-solution.py", line 2, in f\n';
+const helper='  File "/work/helper.py", line 88, in g\n';
+const diagnose=text=>call('pythonDiagnostic('+JSON.stringify(text)+', 45)');
+assert.equal(diagnose(trace+helper+'ValueError: x').line,null);
+assert.equal(diagnose(trace+frame+'ValueError: x\n  File "ege-solution.py", line 3').line,2);
+assert.equal(diagnose(trace+frame.replace('2','50')+'ValueError: x').line,null);
+assert.equal(diagnose(trace+frame+helper+'TypeError: x').summary,'В модуле · TypeError: x');
+assert.equal(diagnose(trace+frame+'ValueError: x\n\nTraceback (most recent call last):\n'+helper+'KeyError: y').line,null);
+assert.equal(diagnose(trace+frame+'    '+ 'z'.repeat(12000)).line,null);
+assert.equal(diagnose('Error: runtime unavailable').line,null);
+assert.equal(diagnose(trace+frame+'ValueError: x\nmore info').summary,'ValueError: x');
 call('bindPythonWindow()');assert(!dialog.open);
 nodes['#open-python'].onclick();assert(dialog.open);assert.equal(dialog.mode,'modal');assert.equal(dialog.attributes['aria-modal'],'true');
 assert.equal(document.activeElement,nodes['#python-code']);

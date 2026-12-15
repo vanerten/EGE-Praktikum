@@ -42,12 +42,8 @@ function scheduleAnswerSave(){
    showEmergencyDraftDownload();
    return;
   }
-  try{
-   await flush();
-  }catch(error){
-   setSaveStatus('Ошибка сохранения: '+error.message);
-   notice('Ответ не сохранён: '+error.message+'. Повторите переход или сдачу после восстановления связи.');
-  }
+  // Ошибка PUT показывается в очереди, где известна конкретная правка.
+  await flush().catch(error=>{if(!error.answerSave)notice(error.message)});
  },600);
 }
 
@@ -57,11 +53,17 @@ function queueSave(pool,payload,rev){
   try{
    const base_revision=answer?.answer_revision??payload.base_revision??0;
    const result=await api('/answers/'+pool,{...payload,base_revision},'PUT');
-   if(answer)answer.answer_revision=result.answer_revision??((answer.answer_revision||0)+1);
+   if(result?.ok===false||!Number.isSafeInteger(result?.answer_revision)||result.answer_revision<base_revision||
+      (result.answer_revision===base_revision&&dirty.get(pool)?.rev===rev)){
+    throw Error('Сервер не подтвердил запись ответа. Повторите отправку.');
+   }
+   if(answer)answer.answer_revision=result.answer_revision;
 
    const entry=dirty.get(pool);
    if(entry?.exam_id===payload.exam_id&&entry.rev===rev){
     dirty.delete(pool);
+    const owner=message.saveOwner;
+    if(owner?.exam_id===payload.exam_id&&owner.pool===pool&&owner.rev<=rev)notice('');
     if(answer)answer.savedAnswer=hasAnswer(payload,answer.kind);
     if(typeof removeDraft==='function')removeDraft(payload.exam_id,pool,rev);
    }else if(entry?.exam_id===payload.exam_id&&answer){
@@ -76,11 +78,15 @@ function queueSave(pool,payload,rev){
    }
   }catch(error){
    const entry=dirty.get(pool);
-   if(error.status===409&&entry?.exam_id===payload.exam_id){
+   error.answerSave=true;
+   if(entry?.exam_id!==payload.exam_id||entry.rev!==rev||examData?.exam?.id!==payload.exam_id||examData.exam.closed)throw error;
+   const owner={exam_id:payload.exam_id,pool,rev};
+   setSaveStatus('Ошибка сохранения: '+error.message);
+   if(error.status===409){
     entry.blocked=true;
     notice((entry.local_saved?'Черновик сохранён в браузере, но не отправлен: '
-     :'Черновик остался в открытой вкладке. Скачайте его перед выходом. ')+error.message);
-   }
+     :'Черновик остался в открытой вкладке. Скачайте его перед выходом. ')+error.message,owner);
+   }else notice('Ответ не сохранён: '+error.message,owner);
    throw error;
   }
  });
@@ -121,7 +127,7 @@ async function flushForNavigation(){
     throw Error('Не удалось сохранить черновик в браузере. Скачайте его перед выходом.');
    }
   }
-  notice('Неотправленные ответы сохранены в этом браузере. Отправка повторится после восстановления связи.');
+  if(!error.answerSave)notice('Неотправленные ответы сохранены в этом браузере. Отправка повторится после восстановления связи.');
  }
 }
 

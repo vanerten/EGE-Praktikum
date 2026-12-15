@@ -2,10 +2,22 @@
 let pythonRun=null;
 function pythonErrorLine(error){
     let line=null;
-    for(const frame of error.matchAll(/^\s*File "ege-solution\.py", line ([1-9]\d*)\b/gm)){
+    for(const frame of error.matchAll(/^  File "ege-solution\.py", line ([1-9]\d*)\b/gm)){
         line=Number(frame[1]);
     }
     return line;
+}
+function pythonDiagnostic(error,lineCount){
+    // Only the final traceback belongs to the active exception. Its message can span lines.
+    const trace=error.split(/^(?:PythonError: )?Traceback \(most recent call last\):\r?\n/m).pop();
+    const reason=/^[\p{L}_][\p{L}\d_.]*(?::[^\n]*)?$/mu.exec(trace);
+    if(!reason||error.length>=12000)return {line:null,summary:'Ошибка выполнения. Разверните вывод.'};
+    const frames=trace.slice(0,reason.index);
+    const line=trace===error?null:pythonErrorLine(frames);
+    const last=Array.from(frames.matchAll(/^  File "([^"]+)", line \d+/gm)).pop();
+    const prefix=line&&last?.[1]!=='ege-solution.py'?'В модуле · ':'';
+    const text=reason[0].trim();
+    return {line:line<=lineCount?line:null,summary:prefix+(text.length>140?text.slice(0,139)+'…':text)};
 }
 function stopPython(message='Выполнение остановлено'){
     if(!pythonRun)return;

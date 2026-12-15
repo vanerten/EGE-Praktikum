@@ -155,6 +155,32 @@ def student_account(browser_context, browser_server, request):
     return response.json()
 
 
+@pytest.fixture
+def python_for_new_work(browser_server):
+    # Другие сценарии меняют правила новых работ на общем тестовом сервере.
+    with httpx.Client(base_url=browser_server, trust_env=False) as teacher:
+        teacher.post(
+            '/api/login', json={'login': 'teacher', 'password': TEACHER_PASSWORD}
+        ).raise_for_status()
+        conduct = (
+            teacher.get('/api/admin/preferences').raise_for_status().json()['config']['conduct']
+        )
+        if conduct['python']:
+            yield
+            return
+
+        def apply(rules):
+            teacher.put(
+                '/api/admin/preferences/conduct', json=rules, headers={'X-Requested-With': 'EGE'}
+            ).raise_for_status()
+
+        apply(conduct | {'python': True})
+        try:
+            yield
+        finally:
+            apply(conduct)
+
+
 def login_student(page, account):
     form = page.locator('#student-login')
     form.locator('[name=last_name]').fill(account['last_name'])

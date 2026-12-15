@@ -29,5 +29,13 @@ module.exports=(async()=>{
  call('examData.exam.closed=false;rememberAnswerChange(examData.answers[0])');
  assert.equal(call('dirty.get(1).local_saved'),false);
  assert.equal(node('#emergency-draft-download').hidden,false);
+ for(const response of [{}, {ok:false}, {answer_revision:0}]){
+  context.reply=response;
+  await assert.rejects(call('api=async()=>reply;flush()'),/не подтвердил/);
+  assert.equal(call('dirty.size'),1);
+ }
+ call("api=async()=>({answer_revision:2});notice('Другой конфликт',{exam_id:7,pool:2,rev:1})");
+ await call('flush()');
+ assert.equal(node('#message').textContent,'Другой конфликт');
  return true;
 })();

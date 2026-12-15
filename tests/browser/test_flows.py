@@ -613,6 +613,46 @@ def test_docked_python_keeps_task_and_navigation_at_classroom_scale(page, studen
     expect(code).to_have_value(long_code)
 
 
+def test_python_run_click_on_first_frame_after_shrinking(page, student_account):
+    page.set_viewport_size({'width': 1920, 'height': 1080})
+    login_student(page, student_account)
+    start_training(page)
+    page.locator('#open-python').click()
+    page.locator('#python-code').fill('# строка\n' * 44 + 'print(256)')
+    page.locator('#dock-python').click()
+    page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => resolve(true)))')
+    page.set_viewport_size({'width': 1366, 'height': 768})
+    frame = page.evaluate("""() => new Promise(resolve => requestAnimationFrame(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const b = rect('#run-python'), x = b.x + b.width / 2, y = b.y + b.height / 2;
+        resolve({x, y, bottom: Math.max(rect('#python-code').bottom, rect('.python-line-numbers').bottom),
+            panel: rect('.python-run-controls').top,
+            hits: [x, b.left + 5, b.right - 5].map(px => document.elementFromPoint(px, y)?.id)});
+    }))""")
+    # Не даём автоожиданию locator.click() скрыть перехват указателя.
+    page.mouse.click(frame['x'], frame['y'])
+    assert frame['hits'] == ['run-python'] * 3, frame
+    assert frame['bottom'] <= frame['panel'], frame
+    expect(page.locator('#program-output')).to_contain_text('256', timeout=70000)
+
+
+def test_python_field_fits_with_expanded_output_and_notes(page, student_account):
+    page.set_viewport_size({'width': 1920, 'height': 1080})
+    login_student(page, student_account)
+    start_training(page)
+    page.locator('#open-python').click()
+    code = page.locator('#python-code')
+    code.fill('# строка\n' * 44 + 'print(256)')
+    page.locator('#dock-python').click()
+    page.locator('#expand-python-output').click()
+    page.locator('#open-notes').click()
+    page.locator('#dock-notes').click()
+    page.set_viewport_size({'width': 1366, 'height': 768})
+    assert code.evaluate("""c => c.offsetHeight <= Math.min(
+        c.parentElement.clientHeight, c.closest('.python-editor-layout').clientHeight
+    )""")
+
+
 def test_python_navigates_to_error_in_long_code(page, student_account):
     page.set_viewport_size({'width': 1366, 'height': 768})
     login_student(page, student_account)
@@ -2161,3 +2201,427 @@ def test_print_forms_pdf_and_teacher_audit_ui(
     assert 'PRIVATE_REFERENCE_579' not in audit.inner_text()
     page.set_viewport_size({'width': 430, 'height': 920})
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+
+
+def capture_state(page, name):
+    folder = os.getenv('EGE_AUDIT_DIR')
+    if not folder:
+        return
+    from pathlib import Path
+
+    for w, h in [(1366, 768), (1920, 1080)]:
+        page.set_viewport_size(dict(width=w, height=h))
+        path = Path(folder) / f'{name}-{w}.png'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        assert not path.exists()
+        page.screenshot(path=path, animations='disabled')
+
+
+def test_save_recovery_clears_only_confirmed_warning(
+    page, student_account, browser_data, python_for_new_work
+):
+    login_student(page, student_account)
+    start_training(page)
+    page.locator('#open-python').click()
+    page.locator('#dock-python').click()
+    page.route('**/api/answers/*', lambda route: route.abort())
+    page.locator('#answer').fill('73')
+    expect(page.locator('#message')).to_contain_text('Ответ не сохранён')
+    expect(page.locator('#python-notice')).to_be_visible()
+    capture_state(page, 'failed')
+    page.unroute('**/api/answers/*')
+    page.context.set_offline(True)
+    page.context.set_offline(False)
+    expect(page.locator('#saved')).to_have_text('Сохранено', timeout=20000)
+    eid = page.evaluate('examData.exam.id')
+    with sqlite3.connect(browser_data / 'data/exam.db') as db:
+        assert db.execute(
+            'select text from answers where exam_id=? and pool=13', (eid,)
+        ).fetchone() == ('73',)
+    immediate = page.locator('#message').inner_text()
+    capture_state(page, 'confirmed')
+    page.wait_for_timeout(10000)
+    capture_state(page, 'ten-seconds')
+    assert 'Ответ не сохранён' not in immediate
+    expect(page.locator('#message')).not_to_contain_text('Ответ не сохранён')
+    expect(page.locator('#python-notice')).to_be_hidden()
+    for selector in ('#saved', '#compact-save-status', '#python-save-status'):
+        expect(page.locator(selector)).to_have_text('Сохранено')
+
+
+def test_save_delayed_ack_and_rejection(page, student_account, browser_server):
+    login_student(page, student_account)
+    start_training(page)
+    page.evaluate("""() => {
+        const send = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await send(...args);
+            if (response.ok && args[1]?.method === 'PUT' && args[0].includes('/answers/'))
+                await new Promise(resolve => window.releaseAnswer = resolve);
+            return response;
+        };
+    }""")
+    answer = page.locator('#answer')
+    answer.fill('71')
+    page.wait_for_function('!!window.releaseAnswer')
+    answer.fill('72')
+    answer.fill('73')
+    page.evaluate('() => {window.releaseAnswer(); window.releaseAnswer=null}')
+    page.wait_for_function('!!window.releaseAnswer')
+    expect(page.locator('#saved')).not_to_have_text('Сохранено')
+    page.evaluate("() => {notice('Другая ошибка');window.releaseAnswer()}")
+    expect(page.locator('#saved')).to_have_text('Сохранено')
+    expect(page.locator('#message')).to_have_text('Другая ошибка')
+    assert page.request.get(browser_server + '/api/exam').json()['answers'][0]['text'] == '73'
+    page.route(
+        '**/api/answers/*', lambda route: route.fulfill(status=422, json={'detail': 'Отказ записи'})
+    )
+    answer.fill('74')
+    expect(page.locator('#saved')).to_contain_text('Отказ записи')
+    expect(page.locator('#message')).to_contain_text('Отказ записи')
+
+
+def test_two_answers_during_server_restart(page, student_account, browser_server, browser_data):
+    login_student(page, student_account)
+    start_training(page, (13, 14))
+    eid = page.evaluate('examData.exam.id')
+    browser_server.stop()
+    try:
+        page.locator('#answer').fill('73')
+        expect(page.locator('#message')).to_contain_text('Ответ не сохранён')
+        page.locator('[data-pool="14"]').click()
+        page.locator('#answer').fill('74')
+        expect(page.locator('#saved')).not_to_have_text('Сохранено')
+    finally:
+        browser_server.start()
+    page.context.set_offline(True)
+    page.context.set_offline(False)
+    expect(page.locator('#saved')).to_have_text('Сохранено', timeout=20000)
+    with sqlite3.connect(browser_data / 'data/exam.db') as db:
+        assert db.execute(
+            'select pool,text from answers where exam_id=? order by pool', (eid,)
+        ).fetchall() == [(13, '73'), (14, '74')]
+    expect(page.locator('#message')).not_to_contain_text('Ответ не сохранён')
+
+
+def test_probe_full_roster_across_classes(page, browser_data, browser_server):
+    with sqlite3.connect(browser_data / 'data/exam.db') as db:
+        ids = []
+        for i, group in enumerate(('7Г', '7Г', '9Г', '9Г')):
+            ids.append(
+                db.execute(
+                    "INSERT INTO users(login,name,password,role,last_name,first_name,class_name,subgroup,created_at) VALUES(?,?,'','student',?,?,?,?,?)",
+                    (
+                        f'probe{i}',
+                        f'Пробный{i} Ученик',
+                        f'Пробный{i}',
+                        'Ученик',
+                        group,
+                        str(i % 2 + 1),
+                        time.time(),
+                    ),
+                ).lastrowid
+            )
+    assert page.request.post(
+        browser_server + '/api/login', data={'login': 'teacher', 'password': TEACHER_PASSWORD}
+    ).ok
+    page.reload()
+    start = page.get_by_role('button', name='Провести пробник')
+    start.click()
+    f = page.locator('#create-exam-session')
+    cls = f.locator('#session-class')
+    add = f.locator('#session-select-all')
+    submit = f.get_by_role('button', name='Сохранить черновик')
+    f.locator('[name=title]').fill('Пробник двух классов')
+    for group in ('7Г', '9Г'):
+        cls.select_option(group)
+        add.click()
+        add.click()
+    chosen = f.locator('[name=student_ids]:checked')
+    expected = chosen.count()
+    hidden = f.locator('[name=student_ids]:checked:not(:visible)').count()
+    assert hidden >= 2 and expected >= 4
+    capture_state(page, 'two-classes')
+    expect(f.locator('#session-hidden-count')).to_have_text(f'Вне фильтра: {hidden}')
+    expect(f.locator('#session-selection-count')).to_have_text(f'Выбрано: {expected}')
+    f.locator('#session-roster summary').click()
+    expect(f.locator('#session-roster li')).to_have_count(expected)
+    f.get_by_role('button', name='Убрать Пробный0 Ученик', exact=False).click()
+    expect(f.locator(f'[value="{ids[0]}"][name=student_ids]')).not_to_be_checked()
+    capture_state(page, 'review')
+    page.keyboard.press('Escape')
+    start.click()
+    expect(chosen).to_have_count(expected - 1)
+    page.once('dialog', lambda dialog: dialog.dismiss())
+    f.locator('#session-replace').click()
+    expect(chosen).to_have_count(expected - 1)
+    page.once('dialog', lambda dialog: dialog.accept())
+    f.locator('#session-replace').click()
+    expect(chosen).to_have_count(expected - hidden)
+    f.locator('#session-clear-selection').click()
+    expect(submit).to_be_disabled()
+    for i in [1, 2, 3]:
+        cls.select_option('7Г' if i == 1 else '9Г')
+        f.locator(f'[value="{ids[i]}"][name=student_ids]').check()
+    with page.expect_response(
+        lambda r: r.url.endswith('/api/admin/exam-sessions') and r.request.method == 'POST'
+    ) as created:
+        submit.click()
+    response = created.value
+    assert sorted(response.request.post_data_json['student_ids']) == sorted(ids[1:])
+    sid = response.json()['id']
+    page.locator('#launch-exam-session').click()
+    expect(page.locator('#message')).to_contain_text('Сессия открыта')
+    monitor = page.request.get(f'{browser_server}/api/admin/exam-sessions/{sid}/monitor').json()
+    assert sorted(s['id'] for s in monitor['students']) == sorted(ids[1:])
+
+
+def test_probe_empty_roster(page, browser_server):
+    assert page.request.post(
+        browser_server + '/api/login', data={'login': 'teacher', 'password': TEACHER_PASSWORD}
+    ).ok
+    page.route(
+        '**/api/admin/exam-sessions',
+        lambda route: route.fulfill(json={'students': [], 'sessions': [], 'variants': []}),
+    )
+    page.reload()
+    page.get_by_role('button', name='Провести пробник').click()
+    expect(page.locator('#session-select-all')).to_be_disabled()
+    expect(page.locator('#session-selection-count')).to_have_text('Выбрано: 0')
+    expect(page.locator('#create-exam-session [type=submit]')).to_be_disabled()
+
+
+def test_analytics_applied_exports(page, browser_data, browser_server, student_account):
+    import csv
+    from urllib.parse import parse_qs, urlsplit
+
+    with sqlite3.connect(browser_data / 'data/exam.db') as db:
+        uid = db.execute(
+            'select id from users where last_name=?', (student_account['last_name'],)
+        ).fetchone()[0]
+        db.execute("update users set class_name='10Я',subgroup='Сводка' where id=?", (uid,))
+        sid = db.execute(
+            "insert into exam_sessions(title,group_name,duration,starts_at,ends_at,created,status) values('Контроль','10Я',60,1700000000,1700003600,1700000000,'closed')"
+        ).lastrowid
+        vid = db.execute(
+            "insert into fixed_variants(title,duration,created,practice) values('Сети',30,1700000000,1)"
+        ).lastrowid
+        ids = []
+        for i in range(2):
+            tid = db.execute(
+                "insert into tasks(pool,title,body,kind,expected) values(13,?,'Текст','number','73')",
+                (f'Сети {i}',),
+            ).lastrowid
+            eid = db.execute(
+                'insert into exams(user_id,started,deadline,finished,session_id,fixed_variant_id) values(?,1700000000,1700003600,1700000100,?,?)',
+                (uid, None if i else sid, vid if i else None),
+            ).lastrowid
+            db.execute(
+                'insert into answers(exam_id,pool,task_id,text) values(?,13,?,?)',
+                (eid, tid, str(73 + i)),
+            )
+            ids.append(eid)
+    assert page.request.post(
+        browser_server + '/api/login', data={'login': 'teacher', 'password': TEACHER_PASSWORD}
+    ).ok
+    page.reload()
+    page.locator('#analytics-section>summary').click()
+    form = page.locator('#analytics-filter')
+    panel = page.locator('#analytics-result')
+    mode = form.locator('[name=mode]')
+    session = form.locator('[name=session_id]')
+    form.locator('[name=class_filter]').select_option('=10Я')
+    form.locator('[name=subgroup_filter]').select_option('=Сводка')
+    form.locator('[name=day]').fill('2023-11-15')
+    session.select_option(str(sid))
+    for i, kind in enumerate(('exam', 'practice')):
+        if i:
+            session.select_option('')
+            mode.select_option(kind)
+            form.locator('[name=variant_id]').select_option(str(vid))
+            form.locator('[name=include_running]').check()
+        with page.expect_response(re.compile(r'/api/admin/analytics\?')) as response:
+            form.locator('button').click()
+        params = parse_qs(urlsplit(response.value.url).query)
+        assert params == dict(
+            mode=[kind],
+            day=['2023-11-15'],
+            class_name=['10Я'],
+            subgroup=['Сводка'],
+            **(
+                {'variant_id': [str(vid)], 'include_running': ['true']}
+                if i
+                else {'session_id': [str(sid)]}
+            ),
+        )
+        expect(panel.locator(f'[data-analytics-exam="{ids[i]}"]')).to_be_visible()
+        expect(panel).to_contain_text('Работ: 1 · Учеников: 1')
+        expect(panel.locator('.analytics-matrix tbody td').nth(12)).to_have_text(str(1 - i))
+        for export in ['matrix', 'details', 'statistics']:
+            link = panel.locator(f'a[href*="kind={export}"]')
+            assert parse_qs(urlsplit(link.get_attribute('href')).query) == dict(
+                params, kind=[export]
+            )
+            with page.expect_download() as dl:
+                link.click()
+            with dl.value.path().open(encoding='utf-8-sig', newline='') as f:
+                rows = list(csv.DictReader(f, delimiter=';'))
+            if export == 'statistics':
+                rows = [r for r in rows if int(r['Назначено'])]
+                assert (
+                    len(rows) == 1
+                    and rows[0]['Назначено'] == '1'
+                    and rows[0]['Полностью верно'] == str(1 - i)
+                )
+                if i:
+                    assert rows[0]['Название задания'] == 'Сети 1'
+            else:
+                assert (
+                    len(rows) == 1
+                    and rows[0]['Работа'] == str(ids[i])
+                    and student_account['last_name'] in rows[0]['Ученик']
+                )
+                if export == 'matrix':
+                    assert rows[0]['№13'] == str(1 - i)
+                else:
+                    assert rows[0]['Ответ / вывод'] == str(73 + i)
+        with page.expect_popup() as pop:
+            panel.get_by_role('link', name='Печать ведомости').click()
+        report = pop.value
+        report.emulate_media(media='print')
+        cells = report.locator('.grade-report tbody td')
+        expect(cells).to_have_count(7)
+        assert parse_qs(urlsplit(report.url).query) == params
+        expect(cells.nth(1)).to_have_text('№' + str(ids[i]))
+        expect(cells.first).to_contain_text(student_account['last_name'])
+        expect(cells.nth(4)).to_have_text(f'{1 - i}/1')
+        capture_state(report, 'print-' + kind)
+        report.close()
+        form.evaluate('e=>e.scrollIntoView()')
+        capture_state(page, 'applied-' + kind)
+        mode.select_option('training')
+        capture_state(page, 'edited-' + kind)
+        expect(form.locator('[name=variant_id]')).to_be_hidden()
+        expect(panel.locator('a[href]')).to_have_count(0)
+        expect(panel.locator('.content-tools a:visible')).to_have_count(0)
+        form.locator('button').focus()
+        page.keyboard.press('Tab')
+        assert not page.evaluate("document.activeElement.matches('#analytics-result a')")
+        expect(panel).to_contain_text('Показать результаты')
+        mode.select_option(kind)
+        expect(panel.locator('a[href]')).to_have_count(4)
+    form.locator('[name=day]').fill('2023-10-01')
+    form.locator('button').click()
+    expect(panel).to_contain_text('Работ: 0')
+
+
+def test_analytics_out_of_order_and_failure(page, browser_server):
+    assert page.request.post(
+        browser_server + '/api/login', data={'login': 'teacher', 'password': TEACHER_PASSWORD}
+    ).ok
+    page.reload()
+    page.locator('#analytics-section>summary').click()
+    form = page.locator('#analytics-filter')
+    panel = page.locator('#analytics-result')
+    button = form.locator('button')
+    button.click()
+    expect(panel.locator('a[href]')).to_have_count(4)
+    page.evaluate("""() => {
+        const send=window.fetch;
+        window.fetch=async (url,...args)=>{
+            const r=await send(url,...args);
+            if(url.includes('analytics?') && url.includes('mode=exam'))
+                await new Promise(resolve=>window.releaseAnalytics=resolve);
+            return r;
+        }
+    }""")
+    button.click()
+    page.wait_for_function('!!window.releaseAnalytics')
+    expect(panel.locator('a[href]')).to_have_count(0)
+    form.locator('[name=mode]').select_option('training')
+    button.click()
+    expect(panel.locator('a[href*="mode=training"]')).to_have_count(4)
+    page.evaluate('async()=>{releaseAnalytics();await new Promise(r=>requestAnimationFrame(r))}')
+    expect(panel.locator('a[href*="mode=training"]')).to_have_count(4)
+    page.route(
+        '**/api/admin/analytics?*',
+        lambda route: route.fulfill(status=503, json={'detail': 'Сбой отчёта'}),
+    )
+    button.click()
+    expect(panel).to_contain_text('Сбой отчёта')
+    expect(panel.locator('a[href]')).to_have_count(0)
+
+
+@pytest.mark.parametrize(
+    ('fault', 'hint'),
+    [
+        (403, 'Доступ запрещён'),
+        (500, '500'),
+        (503, '503'),
+        ('proxy', 'некорректный'),
+        ('role', 'некорректный'),
+        ('network', 'связаться'),
+        ('timeout', 'вовремя'),
+    ],
+    ids=['403', '500', '503', 'proxy', 'role', 'network', 'timeout'],
+)
+def test_session_boot_unavailable(page, student_account, fault, hint):
+    login_student(page, student_account)
+
+    def intercept(route):
+        if fault == 'timeout':
+            return
+        if fault == 'network':
+            return route.abort('internetdisconnected')
+        if fault == 'proxy':
+            return route.fulfill(content_type='text/html', body='<html>proxy</html>')
+        if fault == 'role':
+            return route.fulfill(json={'name': 'test', 'id': 1, 'role': 'guest'})
+        route.fulfill(status=fault, json={'detail': 'error'})
+
+    page.route('**/api/me', intercept)
+    page.reload(wait_until='domcontentloaded')
+    if fault == 'timeout':
+        capture_state(page, 'pending')
+    page.wait_for_selector('#retry-boot, #student-login, .student-account', timeout=15000)
+    if fault in (403, 503, 'proxy'):
+        capture_state(page, str(fault))
+    assert page.locator('#student-login, #teacher-login, .student-account, #answer').count() == 0
+    expect(page.locator('#logout')).to_be_hidden()
+    expect(page.locator('#root')).to_contain_text(hint)
+    page.unroute('**/api/me')
+    page.locator('#retry-boot').click()
+    expect(page.locator('.student-account')).to_be_visible()
+
+
+@pytest.mark.parametrize('teacher', [False, True])
+def test_session_cabinet_retry(page, browser_server, browser_context, student_account, teacher):
+    if teacher:
+        assert page.request.post(
+            browser_server + '/api/login', data={'login': 'teacher', 'password': TEACHER_PASSWORD}
+        ).ok
+    else:
+        login_student(page, student_account)
+    path = '**/api/admin/lists/overview' if teacher else '**/api/my-exams*'
+    writes = []
+    page.on('request', lambda r: writes.append(r.url) if r.method != 'GET' else None)
+    page.route(path, lambda r: r.fulfill(status=503, json={'detail': 'busy'}))
+    page.reload()
+    page.wait_for_selector('#retry-boot, #student-login')
+    capture_state(page, 'teacher' if teacher else 'student')
+    assert not page.locator('#student-login, #teacher-login').count()
+    expect(page.locator('#root')).to_contain_text('503')
+    assert page.evaluate('Array.from(backgroundJobs.keys())') == ['drafts']
+    page.unroute(path)
+    page.locator('#retry-boot').click()
+    if teacher:
+        expect(page.get_by_role('tab', name='Варианты', exact=True)).to_be_visible()
+    else:
+        expect(page.locator('.student-account')).to_be_visible()
+        assert page.evaluate('Array.from(backgroundJobs.keys())') == ['drafts', 'home']
+    assert not writes
+    browser_context.clear_cookies()
+    page.reload()
+    expect(page.locator('#student-login')).to_be_visible()
+    expect(page.locator('#logout')).to_be_hidden()
+    assert not page.locator('#retry-boot,.student-account,[role=tab]').count()

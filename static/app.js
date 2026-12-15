@@ -6,7 +6,13 @@ let selectedExamSession=null,studentViewGeneration=0;
 let examsSort='date-desc',teacherSection='works',variantSection='bank';
 let selectedStudentId=null;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function notice(s){message.textContent=s;message.style.display=s?'block':'none';const local=document.querySelector('#python-window[open] #python-notice');if(local){local.textContent=s;local.hidden=!s}}
+function notice(s,owner=null){
+ message.saveOwner=owner;
+ message.textContent=s;
+ message.style.display=s?'block':'none';
+ const local=document.querySelector('#python-notice');
+ if(local){local.textContent=s;local.hidden=!s}
+}
 async function api(url,data,method){
  const settingsRevision=typeof settingsSaveRevision==='function'?settingsSaveRevision(url):null;
  const options={method:method||(data===undefined?'GET':'POST'),headers:{'X-Requested-With':'EGE'}};
@@ -25,13 +31,38 @@ async function api(url,data,method){
  }finally{if(timeout)clearTimeout(timeout)}
  if(response.status>=500){if(typeof backgroundNetworkFailure==='function')backgroundNetworkFailure();if(typeof toolsConnection==='function')toolsConnection(false)}
  else{if(typeof backgroundNetworkSuccess==='function')backgroundNetworkSuccess();if(typeof toolsConnection==='function')toolsConnection(true)}
- if(!response.ok){const error=Error(response.status===405?'Сервер использует старую версию. Перезапустите start.bat и обновите страницу Ctrl+F5.':typeof value.detail==='string'?value.detail:JSON.stringify(value.detail));error.status=response.status;throw error}
+ if(!response.ok){const error=Error(response.status===405?'Сервер использует старую версию. Перезапустите start.bat и обновите страницу Ctrl+F5.':typeof value?.detail==='string'?value?.detail:JSON.stringify(value?.detail));error.status=response.status;throw error}
  if(options.method!=='GET'&&typeof settingsSaved==='function')settingsSaved(url,settingsRevision);
  return value;
 }
-function run(f){return async e=>{e?.preventDefault();try{notice('');await f(e)}catch(err){notice(err.message)}}}
+function run(f){return async e=>{e?.preventDefault();try{notice('');await f(e)}catch(err){if(!err.answerSave)notice(err.message)}}}
 function links(files){return files.map(f=>`${f.image_type&&f.task_id?`<figure class="task-image"><img src="/api/files/${esc(f.id)}?inline=true" alt="${esc(f.name)}" loading="lazy"><figcaption>${esc(f.name)}</figcaption></figure>`:''}<p><a href="/api/files/${esc(f.id)}">Скачать: ${esc(f.name)}</a></p>`).join('')}
-async function boot(){clearInterval(timer);try{me=await api('/me');document.querySelector('#identity').textContent=me.name+' · '+(me.role==='teacher'?'Учитель':'Ученик');document.querySelector('#logout').hidden=false;document.querySelector('#teacher-entry')?.setAttribute('hidden','');await(me.role==='teacher'?teacher():studentHome())}catch(e){auth()}}
+async function boot(){
+ clearInterval(timer);
+ const identity=document.querySelector('#identity'),logout=document.querySelector('#logout');
+ document.querySelector('#teacher-entry').hidden=true;
+ root.innerHTML='<p role="status">Проверяем вход…</p>';
+ try{
+  const account=await api('/me');
+  if(!Number.isInteger(account?.id)||account.id<=0||typeof account.name!=='string'||!['teacher','student'].includes(account.role)){
+   throw Error('Сервер вернул некорректный ответ. Проверьте подключение к школьной сети.');
+  }
+  me=account;
+  root.innerHTML='<p role="status">Открываем кабинет…</p>';
+  await(me.role==='teacher'?teacher():studentHome());
+  identity.textContent=me.name+' · '+(me.role==='teacher'?'Учитель':'Ученик');
+  logout.hidden=false;
+ }catch(error){
+  const title=me?'Не удалось открыть кабинет':'Не удалось проверить вход';
+  me=null;
+  logout.hidden=true;
+  if(error.status===401)return auth();
+  const reason=error.status===403?'Доступ запрещён. Обратитесь к учителю или администратору.':
+   error.status?'Сервер вернул ошибку '+error.status+'. Повторите попытку позже.':error.message;
+  root.innerHTML=`<section class="auth"><h2>${title}</h2><p role="alert">${esc(reason)}</p><button id="retry-boot">Повторить</button></section>`;
+  document.querySelector('#retry-boot').onclick=boot;
+ }
+}
 function auth(){if(typeof stopBackgroundJob==='function'){for(const name of ['heartbeat','home','monitor'])stopBackgroundJob(name)}if(typeof selectedWorks!=='undefined')selectedWorks.clear();if(typeof selectedStudents!=='undefined')selectedStudents.clear();root.innerHTML=`<div class="auth-sections"><section class="auth"><h2>Вход ученика</h2><form id="student-login"><label>Фамилия<input name="last_name" required maxlength="100" autocomplete="family-name"></label><label>Введите код входа<input name="access_code" type="text" inputmode="numeric" pattern="[0-9]{5}" minlength="5" maxlength="5" autocomplete="off" required></label><button>Войти</button></form></section><section class="auth"><h2>Регистрация ученика</h2><form id="student-register"><label>Фамилия<input name="last_name" required maxlength="100" autocomplete="family-name"></label><label>Имя<input name="first_name" required maxlength="100" autocomplete="given-name"></label>
 <fieldset><legend>Класс (необязательно)</legend>
 <label>Номер класса<input name="class_number" type="number" min="1" max="11" step="1" inputmode="numeric" placeholder="Например, 10"></label>
@@ -202,7 +233,15 @@ if(examData.exam.mode==='training'){
 const showTrainingReview=()=>{if(a.review)document.querySelector('#check-result').innerHTML='<b>'+checkLabel(a.review.check_result)+'</b>'+(a.review.expected?formatAnswerReferences(a,a.review.expected.split('\n---\n'),esc):'')};showTrainingReview();
 for(const [selector,all] of [['#training-check',false],['#training-check-all',true]])document.querySelector(selector).onclick=run(async()=>{await flush();const result=await api((all?'/exam/check-all':'/exam/check/'+a.pool)+'?exam_id='+examData.exam.id);for(const verdict of all?result.answers:[{...result,pool:a.pool}]){const answer=examData.answers.find(x=>x.pool===verdict.pool);answer.check_result=verdict.check_result;answer.teacher_comment=verdict.teacher_comment||'';answer.review=verdict}updateTaskColors();showTrainingReview()});
 }
-function invalidateRun(){stopPython();showPythonErrorLocation();a.program_output='';document.querySelector('#program-output').textContent='Код или входные данные изменены. Выполните программу заново.';const copy=document.querySelector('#copy-output');if(copy)copy.disabled=true;changed()}
+function invalidateRun(){
+    stopPython();showPythonErrorLocation();
+    const state=document.querySelector('#runner-state');
+    state.classList.remove('python-error');
+    state.textContent='Лимит выполнения — 10 секунд.';
+    a.program_output='';
+    document.querySelector('#program-output').textContent='Код или входные данные изменены. Выполните программу заново.';
+    const copy=document.querySelector('#copy-output');if(copy)copy.disabled=true;changed();
+}
 document.querySelectorAll('[data-answer-cell]').forEach(input=>input.oninput=()=>{a.text=Array.from({length:a.answer_rows},(_,r)=>Array.from({length:a.answer_cols},(_,c)=>document.querySelector('[data-answer-cell="'+r+'-'+c+'"]').value.trim()).join('\t')).join('\n');changed()});const answer=document.querySelector('#answer');if(answer)answer.oninput=e=>{a.text=e.target.value;changed()};
 bindPythonIndentation(document.querySelector('#python-code'));document.querySelector('#python-code').oninput=e=>{if(a.kind==='code')a.text=e.target.value;else a.scratch_code=e.target.value;invalidateRun()};
 document.querySelector('#python-stdin').oninput=e=>{a.stdin=e.target.value;invalidateRun()};
@@ -226,18 +265,21 @@ document.querySelector('#run-python').onclick=run(async()=>{
         stop.disabled=false;
         if(copy)copy.disabled=true;
         showPythonErrorLocation();
+        state.classList.remove('python-error');
+        document.querySelector('#program-output').textContent='';
         const files=await Promise.all(selected.map(async f=>({name:f.name,bytes:await f.arrayBuffer()})));
         if(current!==pool||version!==runVersion||examData.exam.closed)return;
         const result=await executePython(code,a.stdin||'',files,text=>{state.textContent=text});
         if(current!==pool||version!==runVersion||examData.exam.closed)return;
         document.querySelector('#program-output').textContent=(result.stdout||'')+(result.stderr?'\nОшибки/предупреждения:\n'+result.stderr:'')+(result.error?'\n'+result.error:'')||'Программа ничего не вывела';
-        const errorLine=pythonErrorLine(result.error);
-        if(errorLine&&errorLine<=code.split('\n').length)showPythonErrorLocation(errorLine);
+        const diagnostic=result.ok?null:pythonDiagnostic(result.error,code.split('\n').length);
+        if(diagnostic)showPythonErrorLocation(diagnostic.line);
         a.program_output=result.ok?result.stdout:'';
-        state.textContent=result.ok?'Выполнено':'Ошибка выполнения';
+        state.classList.toggle('python-error',!result.ok);
+        state.textContent=diagnostic?.summary??'Выполнено';
         if(copy)copy.disabled=!result.ok||!result.stdout;
         changed();await flush();
-    }catch(error){state.textContent=error.message}
+    }catch(error){if(version===runVersion)state.textContent=error.message}
     finally{button.disabled=false;stop.disabled=true}
 });
 document.querySelector('#finish').onclick=run(async()=>{
@@ -418,16 +460,66 @@ panel.querySelectorAll('[data-replace-code]').forEach(button=>button.onclick=run
 }
 function checkLabel(status){return {correct:'Верно — результат совпадает с эталоном',incorrect:'Неверно — результат не совпадает с эталоном',empty:'Результат не введён',no_reference:'Учитель не указал верный результат',changed:'Результат изменён. Нажмите «Проверить результат»'}[status]||'Результат не проверен'}
 let analyticsFilter={session_id:'',variant_id:'',day:'',include_running:false,mode:'exam',class_filter:'*',subgroup_filter:'*'};
-async function renderAnalyticsControls(placement={}){const panel=document.querySelector('#analytics-controls');if(!panel)return;const [data,preparations]=await Promise.all([api('/admin/exam-sessions'),api('/admin/analytics/preparations')]);panel.innerHTML=`<form id="analytics-filter"><label>Режим<select name="mode"><option value="exam">Экзамены и подборки с таймером</option><option value="training">Самостоятельные тренировки</option><option value="practice">Подборки «Подготовка»</option></select></label><label data-analytics-preparation hidden>Подборка<select name="variant_id"><option value="">Все подборки</option>${preparations.map(v=>`<option value="${v.id}">${esc(v.title)} · №${v.id}</option>`).join('')}</select></label><label>Сессия<select name="session_id"><option value="">Все сессии и самостоятельные работы</option>${data.sessions.map(s=>`<option value="${s.id}">${esc(s.title)} · ${esc(s.group_name)}</option>`).join('')}</select></label><label>Дата начала (Москва)<input name="day" type="date"></label>${placementFilters(placement,analyticsFilter)}<label><input name="include_running" type="checkbox">Показать также незавершённые работы</label><button>Показать результаты</button></form>`;const form=panel.querySelector('form');form.elements.mode.value=analyticsFilter.mode||'exam';form.elements.session_id.value=analyticsFilter.session_id;form.elements.variant_id.value=analyticsFilter.variant_id;const updatePreparation=()=>{form.querySelector('[data-analytics-preparation]').hidden=form.elements.mode.value!=='practice'};form.elements.mode.onchange=updatePreparation;updatePreparation();form.elements.day.value=analyticsFilter.day;form.elements.include_running.checked=analyticsFilter.include_running;form.onsubmit=run(async()=>{analyticsFilter={mode:form.elements.mode.value,session_id:form.elements.session_id.value,variant_id:form.elements.variant_id.value,day:form.elements.day.value,include_running:form.elements.include_running.checked,class_filter:form.elements.class_filter.value,subgroup_filter:form.elements.subgroup_filter.value};await showAnalytics()})}
-function analyticsQuery(){const params=placementQuery({class_filter:analyticsFilter.class_filter,subgroup_filter:analyticsFilter.subgroup_filter});params.set('mode',analyticsFilter.mode||'exam');if(analyticsFilter.session_id)params.set('session_id',analyticsFilter.session_id);if(analyticsFilter.mode==='practice'&&analyticsFilter.variant_id)params.set('variant_id',analyticsFilter.variant_id);if(analyticsFilter.day)params.set('day',analyticsFilter.day);if(analyticsFilter.include_running)params.set('include_running','true');return params.toString()}
-async function showAnalytics(){const query=analyticsQuery(),data=await api('/admin/analytics?'+query),panel=document.querySelector('#analytics-result');panel.innerHTML=`<p>Работ: ${data.attempts} · Учеников: ${data.students}. Строка — одна попытка; несколько работ одного ученика показываются отдельно. В колонке номера суммируются баллы за все задания этого пула.</p><div class="content-tools"><a class="button-link" href="/api/admin/print/report?${esc(query)}" target="_blank" rel="noopener">Печать ведомости</a>${[['matrix','Ведомость CSV'],['details','Ответы по заданиям CSV'],['statistics','Статистика CSV']].map(([kind,title])=>`<a class="button-link" href="/api/admin/analytics/export?kind=${kind}&${esc(query)}">${title}</a>`).join('')}</div><p class="muted">Зелёный — максимум, жёлтый — частичный балл, красный — 0, серый — ожидает проверки, прочерк — не назначено. Неполные подборки не переводятся по шкале полного ЕГЭ.</p><div class="scroll"><table class="analytics-matrix"><thead><tr><th>Ученик / работа</th>${Array.from({length:27},(_,i)=>`<th>№${i+1}</th>`).join('')}<th>Первичные</th><th>Итоговые</th></tr></thead><tbody>${data.rows.map(r=>`<tr><th><button class="secondary" data-analytics-exam="${r.exam_id}">${esc(r.name)} · №${r.exam_id}</button><small>${esc(r.variant_title||r.session_title||'Вне сессии')} · ${esc(r.status)}</small></th>${Array.from({length:27},(_,i)=>{const c=r.cells[i+1];return c?`<td class="analytics-${c.status}" title="${esc(c.score===null?'Ожидает проверки':c.score+'/'+c.maximum)}">${c.score??'?'}</td>`:'<td>—</td>'}).join('')}<td>${r.closed?r.scoring.primary+'/'+r.scoring.maximum:'—'}${r.scoring.pending?`<small>Не проверено: ${r.scoring.pending}</small>`:''}</td><td>${r.scoring.test??'—'}</td></tr>`).join('')||'<tr><td colspan="30">Работы по выбранным фильтрам не найдены.</td></tr>'}</tbody></table></div><h3>Статистика по заданиям</h3><p class="muted">Проценты рассчитываются только по проверенным ответам; неназначенные задания и ожидающие проверки исключены.</p><div class="scroll"><table><thead><tr><th>№</th>${data.practice?'<th>ID задания</th><th>Название задания</th>':''}<th>Назначено</th><th>Проверено</th><th>Максимум</th><th>Частично</th><th>Ноль</th><th>Ожидают</th><th>Полностью верно, %</th><th>Набрано баллов, %</th></tr></thead><tbody>${data.statistics.map(s=>`<tr><td>${s.pool}</td>${data.practice?`<td>${s.task_id}</td><td>${esc(s.task_title)}</td>`:''}<td>${s.assigned}</td><td>${s.checked}</td><td>${s.correct}</td><td>${s.partial}</td><td>${s.zero}</td><td>${s.pending}</td><td>${s.success_percent??'—'}</td><td>${s.points_percent??'—'}</td></tr>`).join('')}</tbody></table></div>`;
+async function renderAnalyticsControls(placement={}){const panel=document.querySelector('#analytics-controls');if(!panel)return;const [data,preparations]=await Promise.all([api('/admin/exam-sessions'),api('/admin/analytics/preparations')]);panel.innerHTML=`<form id="analytics-filter"><label>Режим<select name="mode"><option value="exam">Экзамены и подборки с таймером</option><option value="training">Самостоятельные тренировки</option><option value="practice">Подборки «Подготовка»</option></select></label><label data-analytics-preparation hidden>Подборка<select name="variant_id"><option value="">Все подборки</option>${preparations.map(v=>`<option value="${v.id}">${esc(v.title)} · №${v.id}</option>`).join('')}</select></label><label>Сессия<select name="session_id"><option value="">Все сессии и самостоятельные работы</option>${data.sessions.map(s=>`<option value="${s.id}">${esc(s.title)} · ${esc(s.group_name)}</option>`).join('')}</select></label><label>Дата начала (Москва)<input name="day" type="date"></label>${placementFilters(placement,analyticsFilter)}<label><input name="include_running" type="checkbox">Показать также незавершённые работы</label><button>Показать результаты</button></form>`;const form=panel.querySelector('form');form.elements.mode.value=analyticsFilter.mode||'exam';form.elements.session_id.value=analyticsFilter.session_id;form.elements.variant_id.value=analyticsFilter.variant_id;const updatePreparation=()=>{form.querySelector('[data-analytics-preparation]').hidden=form.elements.mode.value!=='practice'};form.elements.mode.onchange=updatePreparation;updatePreparation();form.elements.day.value=analyticsFilter.day;form.elements.include_running.checked=analyticsFilter.include_running;
+const result=document.querySelector('#analytics-result');
+const status=document.createElement('p');
+status.setAttribute('role','status');
+result.prepend(status);
+let applied='',request=0,unavailable='';
+function filters(){
+ const e=form.elements;
+ return {mode:e.mode.value,session_id:e.session_id.value,variant_id:e.variant_id.value,
+  day:e.day.value,include_running:e.include_running.checked,
+  class_filter:e.class_filter.value,subgroup_filter:e.subgroup_filter.value};
+}
+function syncExports(){
+ const warning=unavailable||(applied&&analyticsQuery(filters())!==applied
+  ?'Фильтры изменены. Ниже прежние результаты. Для CSV и печати нажмите «Показать результаты».':'');
+ status.textContent=warning;
+ status.hidden=!warning;
+ for(const link of result.querySelectorAll('.content-tools a')){
+  if(warning){
+   if(link.hasAttribute('href'))link.dataset.url=link.getAttribute('href');
+   link.removeAttribute('href');
+  }else if(link.dataset.url)link.setAttribute('href',link.dataset.url);
+  link.hidden=!!warning;
+ }
+}
+form.oninput=form.onchange=syncExports;
+syncExports();
+form.onsubmit=run(async()=>{
+ const id=++request,values=filters(),query=analyticsQuery(values);
+ const labels=Array.from(form.querySelectorAll('select')).filter(s=>!s.closest('[hidden]'))
+  .map(s=>s.selectedOptions[0]?.textContent).filter(Boolean);
+ labels.push(values.day||'Все даты',values.include_running?'Включая незавершённые':'Только завершённые');
+ unavailable='Обновляем результаты. CSV и печать временно недоступны.';
+ syncExports();
+ try{
+  const data=await api('/admin/analytics?'+query);
+  if(id!==request||!form.isConnected)return;
+  showAnalytics(result,query,data,labels.join(' · '));
+  result.prepend(status);
+  applied=query;
+  analyticsFilter=values;
+  unavailable='';
+ }catch(error){
+  if(id!==request||!form.isConnected)return;
+  unavailable=error.message+' CSV и печать недоступны. Нажмите «Показать результаты» ещё раз.';
+ }
+ syncExports();
+});
+}
+function analyticsQuery(filter){const params=placementQuery({class_filter:filter.class_filter,subgroup_filter:filter.subgroup_filter});params.set('mode',filter.mode||'exam');if(filter.session_id)params.set('session_id',filter.session_id);if(filter.mode==='practice'&&filter.variant_id)params.set('variant_id',filter.variant_id);if(filter.day)params.set('day',filter.day);if(filter.include_running)params.set('include_running','true');return params.toString()}
+function showAnalytics(panel,query,data,caption){
+panel.innerHTML=`<p>Применено: ${esc(caption)}</p><p>Работ: ${data.attempts} · Учеников: ${data.students}. Строка — одна попытка; несколько работ одного ученика показываются отдельно. В колонке номера суммируются баллы за все задания этого пула.</p><div class="content-tools"><a class="button-link" href="/api/admin/print/report?${esc(query)}" target="_blank" rel="noopener">Печать ведомости</a>${[['matrix','Ведомость CSV'],['details','Ответы по заданиям CSV'],['statistics','Статистика CSV']].map(([kind,title])=>`<a class="button-link" href="/api/admin/analytics/export?kind=${kind}&${esc(query)}">${title}</a>`).join('')}</div><p class="muted">Зелёный — максимум, жёлтый — частичный балл, красный — 0, серый — ожидает проверки, прочерк — не назначено. Неполные подборки не переводятся по шкале полного ЕГЭ.</p><div class="scroll"><table class="analytics-matrix"><thead><tr><th>Ученик / работа</th>${Array.from({length:27},(_,i)=>`<th>№${i+1}</th>`).join('')}<th>Первичные</th><th>Итоговые</th></tr></thead><tbody>${data.rows.map(r=>`<tr><th><button class="secondary" data-analytics-exam="${r.exam_id}">${esc(r.name)} · №${r.exam_id}</button><small>${esc(r.variant_title||r.session_title||'Вне сессии')} · ${esc(r.status)}</small></th>${Array.from({length:27},(_,i)=>{const c=r.cells[i+1];return c?`<td class="analytics-${c.status}" title="${esc(c.score===null?'Ожидает проверки':c.score+'/'+c.maximum)}">${c.score??'?'}</td>`:'<td>—</td>'}).join('')}<td>${r.closed?r.scoring.primary+'/'+r.scoring.maximum:'—'}${r.scoring.pending?`<small>Не проверено: ${r.scoring.pending}</small>`:''}</td><td>${r.scoring.test??'—'}</td></tr>`).join('')||'<tr><td colspan="30">Работы по выбранным фильтрам не найдены.</td></tr>'}</tbody></table></div><h3>Статистика по заданиям</h3><p class="muted">Проценты рассчитываются только по проверенным ответам; неназначенные задания и ожидающие проверки исключены.</p><div class="scroll"><table><thead><tr><th>№</th>${data.practice?'<th>ID задания</th><th>Название задания</th>':''}<th>Назначено</th><th>Проверено</th><th>Максимум</th><th>Частично</th><th>Ноль</th><th>Ожидают</th><th>Полностью верно, %</th><th>Набрано баллов, %</th></tr></thead><tbody>${data.statistics.map(s=>`<tr><td>${s.pool}</td>${data.practice?`<td>${s.task_id}</td><td>${esc(s.task_title)}</td>`:''}<td>${s.assigned}</td><td>${s.checked}</td><td>${s.correct}</td><td>${s.partial}</td><td>${s.zero}</td><td>${s.pending}</td><td>${s.success_percent??'—'}</td><td>${s.points_percent??'—'}</td></tr>`).join('')}</tbody></table></div>`;
 panel.querySelectorAll('[data-analytics-exam]').forEach(button=>button.onclick=run(async()=>{const dialog=contentDialog('Работа №'+button.dataset.analyticsExam);dialog.querySelector('#content-dialog-body').innerHTML='<div id="analytics-work-result"></div>';await showResults(+button.dataset.analyticsExam,'#analytics-work-result');dialog.showModal()}))}
 function localDateValue(value){const date=new Date(value);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16)}
 async function renderExamSessions(){
 const panel=document.querySelector('#exam-sessions-panel');if(!panel)return;const data=await api('/admin/exam-sessions');
 const classes=[...new Set(data.students.map(s=>s.class_name).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
 panel.innerHTML=`<details id="create-session-section"><summary>Создать сессию</summary><form id="create-exam-session"><label>Название<input name="title" maxlength="200" required></label><label>Название класса / группы для сессии<input name="group_name" maxlength="100"></label><fieldset><legend>Участники</legend>
-<label>Класс участников<select id="session-class"><option value="">Все ученики</option>${classes.map(value=>`<option>${esc(value)}</option>`).join('')}</select></label><button id="session-select-all" type="button" class="secondary">Выбрать всех</button><button id="session-clear-selection" type="button" class="secondary">Снять выбор</button><span id="session-selection-count" role="status">Выбрано: 0</span><div class="session-students">${data.students.map(s=>`<label data-student-class="${esc(s.class_name||'')}"><input type="checkbox" name="student_ids" value="${s.id}"> ${esc(s.name)}${s.class_name?' · '+esc(s.class_name):''}</label>`).join('')||'<p>Сначала зарегистрируйте учеников.</p>'}</div></fieldset><fieldset><legend>Вариант и время</legend><label>Вариант<select name="variant_id"><option value="">Индивидуальный случайный вариант</option>${data.variants.map(v=>`<option value="${v.id}">${esc(v.title)}</option>`).join('')}</select></label><label>Длительность работы, минут<input name="duration" type="number" min="1" max="1440" value="235" required></label><label>Открытие доступа<input name="starts_at" type="datetime-local" value="${localDateValue(Date.now())}" required></label><label>Общее окончание<input name="ends_at" type="datetime-local" value="${localDateValue(Date.now()+235*60000)}" required></label><p class="muted">Таймер начинается при входе в работу, но не выходит за общее окончание сессии. Время указано по часам этого компьютера.</p></fieldset><fieldset><legend>Проверка и запуск</legend><button type="button" id="check-session-readiness" class="secondary">Проверить готовность</button><button>Сохранить черновик</button></fieldset></form></details><label>Сессия для наблюдения<select id="session-monitor-select"><option value="">Выберите сессию</option>${data.sessions.map(s=>`<option value="${s.id}">${esc(s.title)} · ${esc(s.group_name)} · ${s.participants} чел. · ${s.status==='draft'?'Черновик':s.status==='closed'?'Закрыта':'Открыта'}</option>`).join('')}</select></label><div id="session-monitor-actions"></div><div id="session-monitor"></div>`;
+<label>Класс участников<select id="session-class"><option value="">Все ученики</option>${classes.map(value=>`<option>${esc(value)}</option>`).join('')}</select></label><button id="session-select-all" type="button" class="secondary">Выбрать всех</button><button id="session-replace" type="button" class="secondary">Заменить состав классом</button><button id="session-clear-selection" type="button" class="secondary">Снять выбор</button><div role="status"><strong id="session-selection-count"></strong> <span id="session-hidden-count"></span></div>
+<details id="session-roster"><summary>Проверить весь состав</summary><ul></ul></details><div class="session-students">${data.students.map(s=>`<label data-student-class="${esc(s.class_name||'')}"><input type="checkbox" name="student_ids" value="${s.id}"> ${esc(s.name)}${s.class_name?' · '+esc(s.class_name):''}</label>`).join('')||'<p>Сначала зарегистрируйте учеников.</p>'}</div></fieldset><fieldset><legend>Вариант и время</legend><label>Вариант<select name="variant_id"><option value="">Индивидуальный случайный вариант</option>${data.variants.map(v=>`<option value="${v.id}">${esc(v.title)}</option>`).join('')}</select></label><label>Длительность работы, минут<input name="duration" type="number" min="1" max="1440" value="235" required></label><label>Открытие доступа<input name="starts_at" type="datetime-local" value="${localDateValue(Date.now())}" required></label><label>Общее окончание<input name="ends_at" type="datetime-local" value="${localDateValue(Date.now()+235*60000)}" required></label><p class="muted">Таймер начинается при входе в работу, но не выходит за общее окончание сессии. Время указано по часам этого компьютера.</p></fieldset><fieldset><legend>Проверка и запуск</legend><button type="button" id="check-session-readiness" class="secondary">Проверить готовность</button><span id="session-total"></span> <button type="submit">Сохранить черновик</button></fieldset></form></details><label>Сессия для наблюдения<select id="session-monitor-select"><option value="">Выберите сессию</option>${data.sessions.map(s=>`<option value="${s.id}">${esc(s.title)} · ${esc(s.group_name)} · ${s.participants} чел. · ${s.status==='draft'?'Черновик':s.status==='closed'?'Закрыта':'Открыта'}</option>`).join('')}</select></label><div id="session-monitor-actions"></div><div id="session-monitor"></div>`;
 const form=panel.querySelector('#create-exam-session');
 const classSelect=panel.querySelector('#session-class');
 panel.querySelector('#check-session-readiness').onclick=run(()=>{
@@ -437,25 +529,56 @@ panel.querySelector('#check-session-readiness').onclick=run(()=>{
 const participants=[...form.querySelectorAll('[name=student_ids]')];
 const selectAll=panel.querySelector('#session-select-all');
 const clearSelection=panel.querySelector('#session-clear-selection');
+const replace=panel.querySelector('#session-replace');
+const roster=panel.querySelector('#session-roster');
+const nameOf=input=>input.closest('label').textContent.trim();
+function renderRoster(){
+ if(!roster.open)return;
+ roster.querySelector('ul').innerHTML=participants.filter(input=>input.checked).map(input=>{
+  const name=esc(nameOf(input));
+  return `<li>${name}${input.closest('label').hidden?' (вне фильтра)':''} <button type="button" class="secondary" data-remove="${input.value}" aria-label="Убрать ${name}">Убрать</button></li>`;
+ }).join('');
+}
+roster.ontoggle=renderRoster;
+roster.onclick=event=>{
+ const id=event.target.dataset.remove;
+ if(!id)return;
+ participants.find(input=>input.value===id).checked=false;
+ updateParticipants();
+ (roster.hidden?classSelect:roster.querySelector('summary')).focus();
+};
 function updateParticipants(){
- let selected=0,visible=0;
+ let selected=0,visible=0,hidden=0;
  for(const input of participants){
   const label=input.closest('label');
   label.hidden=!!classSelect.value&&label.dataset.studentClass!==classSelect.value;
   if(!label.hidden)visible++;
-  if(input.checked)selected++;
+  if(input.checked){selected++;if(label.hidden)hidden++}
  }
  selectAll.disabled=!visible;
- selectAll.textContent=classSelect.value?'Выбрать класс':'Выбрать всех';
+ selectAll.textContent=classSelect.value?'Выбрать класс и добавить':'Выбрать всех';
+ replace.hidden=!classSelect.value;
+ replace.disabled=!visible||!hidden;
  clearSelection.disabled=!selected;
+ form.querySelector('[type=submit]').disabled=!selected;
+ form.querySelector('#session-total').textContent='Участников: '+selected;
+ form.querySelector('#session-hidden-count').textContent=hidden?'Вне фильтра: '+hidden:'';
+ roster.hidden=!selected;
+ renderRoster();
  form.querySelector('#session-selection-count').textContent='Выбрано: '+selected;
 }
 classSelect.onchange=updateParticipants;
+replace.onclick=()=>{
+ const excluded=participants.filter(input=>input.checked&&input.closest('label').hidden).map(nameOf);
+ if(!confirm('Оставить только класс '+classSelect.value+'? Будут исключены ('+excluded.length+'):\n'+excluded.join('\n')))return;
+ for(const input of participants)input.checked=!input.closest('label').hidden;
+ updateParticipants();
+};
 participants.forEach(input=>input.onchange=updateParticipants);
 selectAll.onclick=()=>{for(const input of participants)if(!input.closest('label').hidden)input.checked=true;updateParticipants()};
 clearSelection.onclick=()=>{for(const input of participants)input.checked=false;updateParticipants()};
 updateParticipants();
-form.onsubmit=run(async()=>{const values=new FormData(form);const result=await api('/admin/exam-sessions',{title:values.get('title'),group_name:values.get('group_name'),duration:Number(values.get('duration')),variant_id:values.get('variant_id')?Number(values.get('variant_id')):null,starts_at:new Date(values.get('starts_at')).getTime()/1000,ends_at:new Date(values.get('ends_at')).getTime()/1000,student_ids:values.getAll('student_ids').map(Number)});selectedExamSession=result.id;form.closest('dialog')?.close();await renderExamSessions();notice('Черновик сессии создан. Нажмите «Запустить» для открытия ученикам.')});
+form.onsubmit=run(async()=>{const values=new FormData(form);if(!values.has('student_ids'))return;const result=await api('/admin/exam-sessions',{title:values.get('title'),group_name:values.get('group_name'),duration:Number(values.get('duration')),variant_id:values.get('variant_id')?Number(values.get('variant_id')):null,starts_at:new Date(values.get('starts_at')).getTime()/1000,ends_at:new Date(values.get('ends_at')).getTime()/1000,student_ids:values.getAll('student_ids').map(Number)});selectedExamSession=result.id;form.closest('dialog')?.close();await renderExamSessions();notice('Черновик сессии создан. Нажмите «Запустить» для открытия ученикам.')});
 const select=panel.querySelector('#session-monitor-select');if(!data.sessions.some(s=>s.id===selectedExamSession))selectedExamSession=data.sessions[0]?.id||null;select.value=selectedExamSession||'';
 async function selectSession(){selectedExamSession=Number(select.value)||null;const session=data.sessions.find(s=>s.id===selectedExamSession);panel.querySelector('#session-monitor-actions').innerHTML=session?`${session.status==='draft'?'<button id="launch-exam-session">Запустить сессию</button>':''}${session.status!=='closed'?'<button id="close-exam-session" class="danger">Завершить сессию</button>':''}<button id="refresh-session-monitor" class="secondary">Обновить монитор</button>`:'';if(!session){panel.querySelector('#session-monitor').innerHTML='';return}
 const launch=panel.querySelector('#launch-exam-session');if(launch)launch.onclick=run(async()=>{launch.disabled=true;try{const result=await api('/admin/exam-sessions/'+session.id+'/launch',{});await renderExamSessions();notice('Сессия открыта. Резервная копия: '+result.backup+(result.warnings?' · Предупреждений готовности: '+result.warnings:''))}finally{launch.disabled=false}});

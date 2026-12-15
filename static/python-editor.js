@@ -132,7 +132,9 @@ function bindPythonHighlight(field){
  }
  function resize(){
   preview.style.width=(field.clientWidth+2)+'px';
-  gutter.style.height=field.clientHeight+'px';
+  preview.style.height=(field.clientHeight+2)+'px';
+  // Запас прокрутки до последней строки при горизонтальной полосе у поля.
+  numbers.style.marginBottom=(field.offsetHeight-field.clientHeight)+'px';
   syncScroll();
  }
  function paint(){
