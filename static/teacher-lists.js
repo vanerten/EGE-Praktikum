@@ -259,7 +259,8 @@ function detailKey(detail){return detail.dataset.bankPool?'pool:'+detail.dataset
 function captureTeacherPanels(navigate){
  const panels=[...document.querySelectorAll('[data-admin-section]:not([data-admin-section="variants"]),[data-variant-panel]')];
  for(const panel of panels)if(panel.dataset.ready==='true')teacherExpanded.set(panel.id,new Set([...panel.querySelectorAll('details[open]')].map(detailKey)));
- return navigate?panels.filter(panel=>panel.dataset.ready==='true'&&panel.id!==teacherPanelKey()):[];
+ return panels.filter(panel=>panel.dataset.ready==='true'&&panel.id!==teacherPanelKey()&&
+  (navigate||(panel.id==='admin-panel-settings'&&panel.querySelector('form[data-unsaved=true]'))));
 }
 async function teacherPageData(){
  const overview=await api('/admin/lists/overview'),data={...overview,tasks:[],files:[],exams:[]};
@@ -289,7 +290,15 @@ function startSessionMonitor(){startBackgroundJob('monitor',refreshSessionMonito
 async function refreshSessionMonitor(){
  const sid=selectedExamSession;
  if(!sid)return;
- const data=await api('/admin/exam-sessions/'+sid+'/monitor');
+ let data;
+ try{data=await api('/admin/exam-sessions/'+sid+'/monitor')}
+ catch(error){
+  if(sid===selectedExamSession){
+   const panel=document.querySelector('#session-monitor');
+   if(panel){panel.dataset.stale='true';backgroundShowStatus()}
+  }
+  throw error;
+ }
  if(sid!==selectedExamSession)return;
  const panel=document.querySelector('#session-monitor');
  if(!panel)return;
@@ -307,13 +316,14 @@ async function refreshSessionMonitor(){
    <div class="monitor-filters" role="group" aria-label="Фильтр участников">${filters.map(([key])=>
     `<button type="button" class="secondary" data-monitor-filter="${key}"></button>`
    ).join('')}</div>
-   <p class="muted">«Нет сигнала» — браузер ученика не отвечал последние 45 секунд.</p>
+   <p class="muted">Ученики без сигнала входят в «В работе». Сигнала нет 45 секунд или дольше. Это не означает завершение работы или потерю ответов.</p>
    <p id="session-monitor-connection" role="status"></p>
    <div class="scroll"><table class="works-table"><thead><tr>
     <th>Ученик</th><th>Статус</th><th>Начало</th><th>Ответы</th><th>Осталось</th>
     <th>Последнее сохранение</th><th>Сигнал браузера</th><th>Действия</th>
    </tr></thead><tbody></tbody></table></div>`;
  }
+ delete panel.dataset.stale;
  panel.dataset.updatedAt=String(Date.now());
  panel.querySelector('#session-monitor-title').textContent=
   [data.session.title,data.session.group_name].filter(Boolean).join(' · ');
@@ -386,6 +396,22 @@ function finishTeacherPage(data,retained){
  if(data.taskPage){
   const panel=document.querySelector('#bank-list-controls'),state=teacherLists.bank;
   bindListSearch(panel,state,'Название, номер или тема',`<label>Тема<select name="topic"><option value="">Все темы</option>${[...new Set([...(data.taskPage.topics||[]),...(state.topic?[state.topic]:[])])].map(topic=>`<option value="${esc(topic)}" ${topic===state.topic?'selected':''}>${esc(topic)}</option>`).join('')}</select></label><label>Сложность<select name="difficulty">${[['','Любая'],['basic','Базовая'],['medium','Средняя'],['hard','Высокая'],['unset','Не указана']].map(([value,title])=>`<option value="${value}" ${value===state.difficulty?'selected':''}>${title}</option>`).join('')}</select></label><label>Не дольше, минут<input name="max_minutes" type="number" min="0" max="1440" value="${state.max_minutes}" title="0 — без ограничения; задания без оценки времени при ограничении не включаются"></label><label>Пул<select name="pool"><option value="0">Все пулы</option>${Array.from({length:27},(_,i)=>`<option value="${i+1}" ${state.pool===i+1?'selected':''}>№${i+1}</option>`).join('')}</select></label>`,()=>teacher(true));pager(panel,data.taskPage,state,()=>teacher(true));
+  const bar=panel.querySelector('.list-pagination');
+  const total=Object.values(data.pools).reduce((sum,n)=>sum+n,0);
+  bar.querySelector('[role=status]').append(' · Показано: '+data.tasks.length+' · В банке: '+total);
+  const first=active.querySelector('[data-bank-pool] .task-entry');
+  if(first){
+   const jump=document.createElement('button');
+   jump.type='button';jump.textContent='К заданиям на странице';
+   jump.onclick=()=>{
+    first.closest('[data-bank-pool]').open=true;
+    first.querySelector('summary').focus();
+    first.scrollIntoView({block:'start'});
+   };
+   bar.append(jump);
+  }else if(!data.taskPage.total){
+   bar.querySelector('[role=status]').append(total?' · Ничего не найдено. Измените или сбросьте фильтры.':' · Банк пока пуст.');
+  }
   active.querySelectorAll('[data-bank-pool]').forEach(detail=>{
    const pool=Number(detail.dataset.bankPool),shown=data.tasks.filter(task=>task.pool===pool).length;
    detail.querySelector(':scope > summary').append(document.createTextNode(' · На странице: '+shown));
@@ -402,6 +428,13 @@ function finishTeacherPage(data,retained){
  if(data.examPage){
   const panel=document.querySelector('#works-list-controls'),state=teacherLists.works,filter=document.createElement('div');document.querySelector('#exams-sort').closest('label').before(filter);
   bindListSearch(filter,state,'Фамилия, имя или номер работы',`<label>Дата начала (Москва)<input name="day" type="date" value="${esc(state.day)}"></label>${archiveOptions(state.archive)}${placementFilters(data.examPage,state)}<label><input type="checkbox" name="manual_review" ${state.manual_review?'checked':''}> Требуют ручной проверки</label>`,()=>{rememberWorkFilters();return teacher(true)});if(data.examPage.total){pager(filter,data.examPage,state,()=>teacher(true));pager(panel,data.examPage,state,()=>teacher(true))}bindBulkWorkActions(data.exams,filter);
+  const order=filter.querySelector('.list-pagination')||filter.appendChild(document.createElement('div'));
+  order.classList.add('list-pagination');
+  order.append(document.querySelector('#exams-sort').closest('label'),document.querySelector('#refresh'));
+  const headings=[...document.querySelectorAll('.works-table thead th')];
+  for(const row of document.querySelectorAll('[data-exam-row]')){
+   [...row.cells].slice(2,7).forEach(cell=>cell.dataset.label=headings[cell.cellIndex].textContent);
+  }
  }
  const analytics=document.querySelector('#analytics-section');analytics.ontoggle=run(async()=>{if(analytics.open&&!analytics.dataset.loaded){await renderAnalyticsControls(data.examPage);analytics.dataset.loaded='true'}});
  const sessions=document.querySelector('#exam-sessions-section');

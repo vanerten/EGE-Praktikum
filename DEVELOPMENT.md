@@ -68,7 +68,7 @@ Ctrl+C. Откройте другое окно PowerShell для обычног�
 к `ISCC.exe` из установленного Inno Setup.
 
 ```powershell
-$releaseVersion = '0.3.7'
+$releaseVersion = '0.4.0'
 $innoCompiler = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 & .\.venv\Scripts\python.exe build_release.py $releaseVersion --iscc $innoCompiler
 ```

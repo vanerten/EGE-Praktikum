@@ -17,7 +17,11 @@ from preferences import DEFAULTS, exam_scoring, load_preferences, validate_secti
 from scoring import default_scoring, evaluate, load_scoring, validate_scoring
 
 VERSION_FILE = Path(__file__).with_name('version.txt')
-VERSION = VERSION_FILE.read_text(encoding='ascii').strip() if VERSION_FILE.is_file() else '0.2.0'
+VERSION = (
+    VERSION_FILE.read_text(encoding='ascii').strip()
+    if VERSION_FILE.is_file()
+    else 'сборка из исходников'
+)
 
 
 def selected_ids(values):

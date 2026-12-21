@@ -1042,6 +1042,8 @@ def my_exams(request: Request, history_page: int | None = Query(None, ge=1)):
             session['available'] = (
                 session['status'] == 'running' and session['starts_at'] <= now < session['ends_at']
             )
+            if not session['available'] and session['status'] == 'running':
+                session['unavailable_reason'] = 'early' if now < session['starts_at'] else 'expired'
         deleted_exam_ids = [
             row[0]
             for row in c.execute(

@@ -15,6 +15,7 @@ function backgroundShowStatus(){
  else if(backgroundJobs.get('monitor')?.paused)text='Обновление остановлено. Проверьте вход и обновите страницу.';
  else if(!backgroundOnline())text='Нет сети. Показаны последние полученные данные.';
  else if(backgroundRetrySeconds())text='Нет ответа сервера. Повторная попытка через '+backgroundRetrySeconds()+' с.';
+ else if(document.querySelector('#session-monitor')?.dataset.stale)text='Не удалось обновить монитор. Данные могут устареть.';
  else if(typeof toolsConnected==='boolean'&&!toolsConnected)text='Связь проверяется. Показаны последние полученные данные.';
  else text='Автоматическое обновление включено.';
  if(target.textContent!==text+stamp)target.textContent=text+stamp;

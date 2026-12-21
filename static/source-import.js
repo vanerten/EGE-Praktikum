@@ -34,8 +34,27 @@ function renderSourceDraft(panel,draft,save){
     const field=panel.querySelector('#source-body'),preview=panel.querySelector('#source-condition');field.oninput=()=>{preview.innerHTML=formatCondition(field.value)};field.oninput();
     const form=panel.querySelector('#source-save');
     bindReferenceTable(form);
+    const status=form.querySelector('#source-save-status');
+    if(draft.duplicates.length){
+        form.onsubmit=event=>event.preventDefault();
+        form.querySelectorAll('input,textarea,select').forEach(field=>field.disabled=true);
+        form.elements.reviewed.closest('label').replaceWith(status);
+        status.textContent='Задание с этой ссылкой уже есть в банке. Для изменений откройте сохранённое задание.';
+        for(const task of draft.duplicates){
+            const open=document.createElement('button');
+            open.type='button';
+            open.textContent='Открыть задание №'+task.id+' для редактирования';
+            open.onclick=run(async()=>{
+                panel.closest('dialog').close();
+                await openBankTask(task.id);
+            });
+            status.append(document.createElement('br'),open);
+        }
+        return;
+    }
     form.onsubmit=async event=>{
         event.preventDefault();const form=event.target,button=form.querySelector('button');button.disabled=true;
-        try{await save(Object.fromEntries(new FormData(form)))}catch(error){panel.querySelector('#source-save-status').textContent=error.message;button.disabled=false}
+        status.textContent='Сохраняем задание…';
+        try{await save(Object.fromEntries(new FormData(form)))}catch(error){status.textContent=error.message;button.disabled=false}
     };
 }

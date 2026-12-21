@@ -8,14 +8,18 @@ function conditionEntities(value){
         return n>0&&n<=0x10ffff&&!(n>=0xd800&&n<=0xdfff)?String.fromCodePoint(n):match;
     });
 }
-function formatCondition(value){
+function formatCondition(value,student=false){
     const escape=text=>String(text).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     function textMarkup(text){
         const source=conditionEntities(text).replace(/([\^_])\{([^{}\r\n]+)\}/g,(_,sign,text)=>sign==='^'?'<sup>'+text+'</sup>':'<sub>'+text+'</sub>');
         const stack=[];let result='';
         for(const part of source.split(/(<\/?(?:sup|sub|table|thead|tbody|tr|td|th)(?:\s+(?:colspan|rowspan)="(?:100|[1-9]\d?)"){0,2}\s*>)/gi)){
             const tag=part.match(/^<(\/?)(sup|sub|table|thead|tbody|tr|td|th)((?:\s+(?:colspan|rowspan)="(?:100|[1-9]\d?)"){0,2})\s*>$/i);
-            if(!tag){result+=escape(part);continue}
+            if(!tag){
+                const text=escape(part);
+                result+=student&&!stack.length?text.replace(/\d{16,}/g,'<span class="condition-number">$&</span>'):text;
+                continue;
+            }
             const name=tag[2].toLowerCase(),attrs=['td','th'].includes(name)?tag[3].toLowerCase():'';
             if(!tag[1]){stack.push(name);result+='<'+name+attrs+'>'}
             else if(stack[stack.length-1]===name){stack.pop();result+='</'+name+'>'}

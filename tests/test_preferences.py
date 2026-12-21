@@ -1,6 +1,8 @@
 import copy
 import datetime
 import json
+import runpy
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import time
@@ -10,6 +12,15 @@ import pytest
 from auto_backup import AutoBackupService
 from backups import create_backup, validate_backup
 from test_scoring import setup
+
+
+def test_system_version_source_and_release(tmp_path):
+    import routes_preferences
+
+    module = shutil.copy(routes_preferences.__file__, tmp_path)
+    assert runpy.run_path(module)['VERSION'] == 'сборка из исходников'
+    (tmp_path / 'version.txt').write_text('0.3.7\n', encoding='ascii')
+    assert runpy.run_path(module)['VERSION'] == '0.3.7'
 
 
 def conduct(teacher):

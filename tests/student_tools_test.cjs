@@ -14,6 +14,7 @@ module.exports=(async()=>{
  call("dirty.clear();restoreLocalDrafts()");assert.equal(call('examData.answers[0].text'),'local');assert.equal(call('dirty.size'),1);
  call("api=async()=>({answer_revision:1})");await call('flush()');assert.equal(call('dirty.size'),0);assert.equal(cache.size,0);
  call("storeDraft(1,{exam_id:7,text:'stale',base_revision:0,request_id:'old'},2);examData.answers[0].text='new server';restoreLocalDrafts()");assert.equal(call('examData.answers[0].text'),'new server');assert(call('readDraft(7,1)'));
+ assert.equal(call('taskState(examData.answers[0])[1]'),'↥');
  call("examData.answers[0].last_request_id='old';restoreLocalDrafts()");assert.equal(call('readDraft(7,1)'),null);
  call("storeDraft(1,{exam_id:7,text:'late',base_revision:1},3);examData.exam.closed=true;restoreLocalDrafts()");assert.equal(call('examData.answers[0].text'),'new server');assert(call('readDraft(7,1)'));
  call('bindStudentTools()');node('#code-font').value='22';node('#code-font').oninput();assert.equal(styles['--code-font'],'22px');
@@ -29,5 +30,21 @@ module.exports=(async()=>{
  call('examData.exam.closed=false;rememberAnswerChange(examData.answers[0])');
  assert.equal(call('dirty.get(1).local_saved'),false);
  assert.equal(node('#emergency-draft-download').hidden,false);
+ for(const response of [{}, {ok:false}, {answer_revision:0}]){
+  context.reply=response;
+  await assert.rejects(call('api=async()=>reply;flush()'),/не подтвердил/);
+  assert.equal(call('dirty.size'),1);
+ }
+ call("api=async()=>({answer_revision:2});notice('Другой конфликт',{exam_id:7,pool:2,rev:1})");
+ await call('flush()');
+ assert.equal(node('#message').textContent,'Другой конфликт');
+ call("let lateWrites=0;api=async()=>{lateWrites++;return {answer_revision:3}};rememberAnswerChange(examData.answers[0]);examData.exam.closed=true");
+ await call('flushForNavigation().catch(()=>{})');
+ assert.equal(call('lateWrites'),0);
+ assert.equal(call('pendingAnswerDrafts().length'),1);
+ call("const previousDrafts=new Map(dirty);dirty.clear();restoreLocalDrafts(previousDrafts)");
+ assert.equal(call('pendingAnswerDrafts().length'),1);
+ call("examData.exam.closed=false;restoreLocalDrafts(previousDrafts)");
+ assert.equal(call('dirty.get(1).local_saved'),false);
  return true;
 })();

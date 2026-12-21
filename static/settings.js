@@ -1,9 +1,44 @@
 let settingsSection='profile';
 const settingsFormPaths={'/admin/profile':'password','/admin/settings':'settings','/admin/scoring':'scoring-settings','/admin/preferences/conduct':'conduct-preferences','/admin/preferences/backups':'auto-backup-settings'};
-function settingsSaveRevision(url){const form=document.getElementById(settingsFormPaths[url]||'');return form?.dataset.settingsRevision}
-function settingsSaved(url,revision){const form=document.getElementById(settingsFormPaths[url]||'');if(form&&form.dataset.settingsRevision===revision){form.dataset.unsaved='false';const badge=form.querySelector('.settings-unsaved');if(badge)badge.hidden=true}}
+function settingsStatus(form,unsaved,message){
+ form.dataset.unsaved=String(unsaved);
+ const badge=form.querySelector('.settings-unsaved'),saved=form.querySelector('.settings-saved');
+ badge.hidden=!unsaved;saved.hidden=unsaved;
+ (unsaved?badge:saved).textContent=message;
+ const panel=form.closest('[role=tabpanel]');
+ const count=panel.querySelectorAll('form[data-unsaved=true]').length;
+ panel.closest('#admin-panel-settings').querySelector('[aria-controls="'+panel.id+'"] .settings-count').textContent=count?' · не сохранено: '+count:'';
+}
+async function saveSettings(url,data,method){
+ const form=document.getElementById(settingsFormPaths[url]),revision=form.dataset.settingsRevision;
+ const button=form.querySelector('button:not([type=button])');
+ button.disabled=true;
+ try{
+  await api(url,data,method);
+  const changed=form.dataset.settingsRevision!==revision;
+  settingsStatus(form,changed,changed?'Предыдущая версия сохранена, новые изменения ещё не сохранены.':'Сохранено');
+  return !changed;
+ }catch(error){
+  settingsStatus(form,true,'Не удалось сохранить. Проверьте значения и повторите попытку.');
+  throw error;
+ }finally{button.disabled=false}
+}
 function bindSettingsDirtyState(){
- for(const id of Object.values(settingsFormPaths)){const form=document.getElementById(id);if(!form||form.dataset.dirtyBound)continue;if(id==='scoring-settings'){const reset=document.getElementById('reset-ege-scoring'),previous=reset.onclick;reset.onclick=()=>{previous();form.dispatchEvent(new Event('input',{bubbles:true}))}}form.dataset.dirtyBound='true';form.dataset.settingsRevision='0';const badge=document.createElement('p');badge.className='settings-unsaved';badge.setAttribute('role','status');badge.hidden=true;badge.textContent='Есть несохранённые изменения';form.prepend(badge);const change=()=>{form.dataset.settingsRevision=String(Number(form.dataset.settingsRevision)+1);form.dataset.unsaved='true';badge.hidden=false};form.addEventListener('input',change);form.addEventListener('change',change)}
+ for(const id of Object.values(settingsFormPaths)){
+  const form=document.getElementById(id);
+  if(!form||form.dataset.dirtyBound)continue;
+  if(id==='scoring-settings'){
+   const reset=document.getElementById('reset-ege-scoring'),previous=reset.onclick;
+   reset.onclick=()=>{previous();form.dispatchEvent(new Event('input',{bubbles:true}))};
+  }
+  form.dataset.dirtyBound='true';form.dataset.settingsRevision='0';
+  form.insertAdjacentHTML('afterbegin','<p class="settings-unsaved" role="status" hidden></p><p class="settings-saved" role="status" hidden></p>');
+  const change=()=>{
+   form.dataset.settingsRevision=String(Number(form.dataset.settingsRevision)+1);
+   settingsStatus(form,true,'Есть несохранённые изменения');
+  };
+  form.addEventListener('input',change);form.addEventListener('change',change);
+ }
 }
 function settingsDate(value){return value?new Date(value*1000).toLocaleString('ru'):'ещё не выполнялось'}
 function sizeLabel(value){return (value/1024/1024).toFixed(1)+' МБ'}
@@ -16,7 +51,7 @@ async function enhanceSettingsPanel(){
  const panels=new Map();
  for(const [key,title] of [['profile','Профиль'],['conduct','Проведение'],['scoring','Оценивание'],['backups','Резервные копии'],['system','Система']]){
   const panel=document.createElement('div');panel.id='settings-panel-'+key;panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby','settings-tab-'+key);panels.set(key,panel);
-  navigation.insertAdjacentHTML('beforeend',`<button type="button" id="settings-tab-${key}" role="tab" aria-controls="${panel.id}" data-settings-tab="${key}">${title}</button>`);
+  navigation.insertAdjacentHTML('beforeend',`<button type="button" id="settings-tab-${key}" role="tab" aria-controls="${panel.id}" data-settings-tab="${key}">${title}<span class="settings-count"></span></button>`);
  }
  panels.get('profile').append(profile);panels.get('conduct').append(exam);panels.get('scoring').append(scoreBox);panels.get('backups').append(backups);
  host.append(navigation,...panels.values());host.querySelector('h2').after(navigation);
@@ -26,8 +61,8 @@ async function enhanceSettingsPanel(){
  panels.get('system').innerHTML='<div class="settings-section"><h3>Состояние сервера</h3><button type="button" id="refresh-system" class="secondary">Обновить сведения</button><div id="system-status" role="status"></div></div><div class="settings-section"><h3>Архив учебного года</h3><p>Архив скрывает старые записи из текущих списков. Данные сохраняются, доступны через фильтр «Архивные» и могут быть возвращены.</p><form id="create-year-archive"><label>Название архива<input name="label" maxlength="80" required placeholder="2025–2026"></label><label>Завершённые работы, начатые раньше даты (Москва)<input type="date" name="before" required></label><label>Класс<input name="class_name" maxlength="40" placeholder="Пусто — работы всех классов"></label><label><input name="students" type="checkbox"> Архивировать также учеников этого класса без незавершённых работ</label><p class="muted">Коды входа сохраняются. Архивирование не блокирует вход ученика. Текущие работы не архивируются.</p><button>Переместить в архив</button></form><div id="year-archive-list"></div></div>';
  setupAuditJournal(panels.get('system'));
  const conduct=host.querySelector('#conduct-preferences');conduct.elements.release.value=config.conduct.release;
- conduct.onsubmit=run(async()=>{const value={release:conduct.elements.release.value};for(const key of ['show_score','show_errors','show_reference','python','notes','show_explanations','pause_on_logout'])value[key]=conduct.elements[key].checked;value.warning_minutes=conduct.elements.warnings.value.trim()?conduct.elements.warnings.value.split(',').map(text=>Number(text.trim())):[];await api('/admin/preferences/conduct',value,'PUT');notice('Правила сохранены только для новых работ')});
- const auto=host.querySelector('#auto-backup-settings');auto.onsubmit=run(async()=>{await api('/admin/preferences/backups',{enabled:auto.elements.enabled.checked,interval_hours:Number(auto.elements.interval_hours.value),keep:Number(auto.elements.keep.value)},'PUT');await backupStatus();notice('Расписание резервных копий сохранено')});
+ conduct.onsubmit=run(async()=>{const value={release:conduct.elements.release.value};for(const key of ['show_score','show_errors','show_reference','python','notes','show_explanations','pause_on_logout'])value[key]=conduct.elements[key].checked;value.warning_minutes=conduct.elements.warnings.value.trim()?conduct.elements.warnings.value.split(',').map(text=>Number(text.trim())):[];await saveSettings('/admin/preferences/conduct',value,'PUT')});
+ const auto=host.querySelector('#auto-backup-settings');auto.onsubmit=run(async()=>{await saveSettings('/admin/preferences/backups',{enabled:auto.elements.enabled.checked,interval_hours:Number(auto.elements.interval_hours.value),keep:Number(auto.elements.keep.value)},'PUT');await backupStatus()});
  function showBackupStatus(state){host.querySelector('#auto-backup-status').innerHTML=`<p>${state.running?'Копирование выполняется.':''} Последняя успешная копия: ${esc(settingsDate(state.last_success))}</p><p>Следующий запуск: ${state.next_due===null?'расписание выключено':state.next_due===0?'при ближайшей проверке расписания':esc(settingsDate(state.next_due))}</p>${state.last_file?`<p><a href="/api/admin/backups/${encodeURIComponent(state.last_file)}">Скачать последнюю автоматическую копию</a></p>`:''}${state.last_error?`<p class="error">Последняя ошибка: ${esc(state.last_error)}. Повторная попытка через 5 минут при включённом расписании.</p>`:''}`}
  async function backupStatus(){showBackupStatus((await api('/admin/preferences')).backup_status)}
  showBackupStatus(data.backup_status);host.querySelector('#auto-backup-refresh').onclick=run(backupStatus);

@@ -2,10 +2,28 @@
 let pythonRun=null;
 function pythonErrorLine(error){
     let line=null;
-    for(const frame of error.matchAll(/^\s*File "ege-solution\.py", line ([1-9]\d*)\b/gm)){
+    for(const frame of error.matchAll(/^  File "ege-solution\.py", line ([1-9]\d*)\b/gm)){
         line=Number(frame[1]);
     }
     return line;
+}
+function pythonDiagnostic(error,lineCount){
+    // Only the final traceback belongs to the active exception. Its message can span lines.
+    const parts=error.split(/^(?:PythonError: )?Traceback \(most recent call last\):\r?\n/m);
+    // A second header without Python's chain separator can be quoted in the message.
+    let index=parts.length>1?1:0;
+    const chain=/(?:^|\n)(?:During handling of the above exception, another exception occurred|The above exception was the direct cause of the following exception):\s*$/;
+    while(index+1<parts.length&&chain.test(parts[index]))index++;
+    const trace=parts[index];
+    const reason=/^[\p{L}_][\p{L}\d_.]*(?::[^\n]*)?$/mu.exec(trace);
+    if(!reason)return {line:null,summary:'Ошибка выполнения. Разверните вывод.'};
+    const frames=trace.slice(0,reason.index);
+    // At the Worker limit or with ambiguous headers, keep the reason but omit the jump.
+    const line=index>0&&index===parts.length-1&&error.length<12000?pythonErrorLine(frames):null;
+    const last=Array.from(frames.matchAll(/^  File "([^"]+)", line \d+/gm)).pop();
+    const prefix=line&&last?.[1]!=='ege-solution.py'?'В модуле · ':'';
+    const text=reason[0].trim();
+    return {line:line<=lineCount?line:null,summary:prefix+(text.length>140?text.slice(0,139)+'…':text)};
 }
 function stopPython(message='Выполнение остановлено'){
     if(!pythonRun)return;
