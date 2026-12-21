@@ -2109,7 +2109,7 @@ def test_student_list_displays_current_login_code(page, student_account, browser
 
 
 def test_print_forms_pdf_and_teacher_audit_ui(
-    page, browser_context, browser_server, student_account
+    page, browser_context, browser_server, student_account, browser_data, request
 ):
     import base64
 
@@ -2128,6 +2128,13 @@ def test_print_forms_pdf_and_teacher_audit_ui(
             },
             headers=headers,
         ).json()['id']
+
+        def retire_print_task():
+            # The next random exam must not inherit this 2x2 printing fixture.
+            with sqlite3.connect(browser_data / 'data/exam.db') as db:
+                db.execute('UPDATE tasks SET enabled=0 WHERE id=?', (tid,))
+
+        request.addfinalizer(retire_print_task)
         png = base64.b64decode(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2yQAAAABJRU5ErkJggg=='
         )
