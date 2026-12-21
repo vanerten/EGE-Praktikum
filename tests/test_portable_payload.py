@@ -1,4 +1,5 @@
 """Only supported Windows runtime files belong in a portable build."""
+
 import pytest
 
 import build_portable as builder

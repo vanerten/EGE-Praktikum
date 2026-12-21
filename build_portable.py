@@ -39,9 +39,15 @@ def build_portable(destination, *, public=False, version=None):
         # A system Python may also host unrelated applications (e.g. Jupyter).
         if Path(directory) == base:
             runtime_files = {
-                'Lib', 'DLLs', 'LICENSE.txt', 'python.exe', 'pythonw.exe', 'python3.dll',
+                'Lib',
+                'DLLs',
+                'LICENSE.txt',
+                'python.exe',
+                'pythonw.exe',
+                'python3.dll',
                 f'python{sys.version_info.major}{sys.version_info.minor}.dll',
-                'vcruntime140.dll', 'vcruntime140_1.dll',
+                'vcruntime140.dll',
+                'vcruntime140_1.dll',
             }
             return [name for name in names if name not in runtime_files]
         excluded = {

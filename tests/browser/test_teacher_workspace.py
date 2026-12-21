@@ -27,9 +27,13 @@ def capture(page, name):
 
 
 def teacher_page(page, url):
-    assert page.request.post(url + '/api/login', data={
-        'login': 'teacher', 'password': TEACHER_PASSWORD,
-    }).ok
+    assert page.request.post(
+        url + '/api/login',
+        data={
+            'login': 'teacher',
+            'password': TEACHER_PASSWORD,
+        },
+    ).ok
     page.set_viewport_size(dict(width=1366, height=768))
     page.reload()
     page.locator('#admin-tab-works').wait_for()
@@ -43,12 +47,16 @@ def test_e2_first_work(page, browser_server, browser_data):
             name = f'ГруппаОбзора{i:02} Ученик'
             uid = db.execute(
                 "INSERT INTO users(login,name,password,role,last_name,first_name,created_at,access_code) VALUES(?,?,'','student',?,?,?,?)",
-                (f'overview{i}', name, name.split()[0], 'Ученик', now, str(91800+i)),
+                (f'overview{i}', name, name.split()[0], 'Ученик', now, str(91800 + i)),
             ).lastrowid
-            exam = db.execute('INSERT INTO exams(user_id,started,deadline,finished) VALUES(?,?,?,?)',
-                              (uid, now-100-i, now, now-10)).lastrowid
-            db.execute('INSERT INTO answers(exam_id,pool,task_id,text) VALUES(?,26,?,?)',
-                       (exam, task, '12345'*40))
+            exam = db.execute(
+                'INSERT INTO exams(user_id,started,deadline,finished) VALUES(?,?,?,?)',
+                (uid, now - 100 - i, now, now - 10),
+            ).lastrowid
+            db.execute(
+                'INSERT INTO answers(exam_id,pool,task_id,text) VALUES(?,26,?,?)',
+                (exam, task, '12345' * 40),
+            )
     teacher_page(page, browser_server)
     panel = page.locator('#admin-panel-works')
     search = panel.locator('[name=q]').first
@@ -86,7 +94,10 @@ def test_e2_first_work(page, browser_server, browser_data):
 
 def test_e1_signal_subset(page, browser_server):
     teacher_page(page, browser_server)
-    page.route('**/api/admin/connection', lambda r: r.fulfill(json={'addresses':['192.0.2.1'], 'port':8000}))
+    page.route(
+        '**/api/admin/connection',
+        lambda r: r.fulfill(json={'addresses': ['192.0.2.1'], 'port': 8000}),
+    )
     page.get_by_role('button', name='Проверить перед уроком').click()
     dialog = page.get_by_role('dialog', name='Проверить перед уроком')
     dialog.wait_for()
@@ -101,11 +112,21 @@ def test_e1_signal_subset(page, browser_server):
 
     def refresh(count, lost=0, finished=0, waiting=0):
         data['students'] = [
-            dict(name=f'Ученик {i+1}', exam_id=i+1 if i<count+finished else None,
-                 closed=count<=i<count+finished, online=lost<=i<count,
-                 status='В работе' if i<count else 'Завершена' if i<count+finished else 'Ожидание',
-                 remaining=600, answered=4, total=27)
-            for i in range(count+finished+waiting)
+            dict(
+                name=f'Ученик {i + 1}',
+                exam_id=i + 1 if i < count + finished else None,
+                closed=count <= i < count + finished,
+                online=lost <= i < count,
+                status='В работе'
+                if i < count
+                else 'Завершена'
+                if i < count + finished
+                else 'Ожидание',
+                remaining=600,
+                answered=4,
+                total=27,
+            )
+            for i in range(count + finished + waiting)
         ]
         page.evaluate('() => {selectedExamSession=99999;return refreshSessionMonitor()}')
 
@@ -115,14 +136,20 @@ def test_e1_signal_subset(page, browser_server):
     refresh(20, 3, 6, 4)
     panel.evaluate('(el)=>el.scrollIntoView()')
     capture(page, 'mixed')
-    for key, count in [('all',30), ('working',20), ('offline',3), ('waiting',4), ('finished',6)]:
+    for key, count in [
+        ('all', 30),
+        ('working', 20),
+        ('offline', 3),
+        ('waiting', 4),
+        ('finished', 6),
+    ]:
         expect(panel.locator(f'[data-monitor-filter={key}]')).to_contain_text(f'· {count}')
     offline = panel.locator('[data-monitor-filter=offline]')
     offline.click()
     expect(panel.locator('tbody tr')).to_have_count(3)
     refresh(16)
     expect(offline).to_be_focused()
-    expect(offline).to_have_attribute('aria-pressed','true')
+    expect(offline).to_have_attribute('aria-pressed', 'true')
     page.route('**/api/admin/exam-sessions/99999/monitor', lambda r: r.abort())
     page.evaluate('() => refreshSessionMonitor().catch(()=>{})')
     expect(panel).to_have_attribute('data-stale', 'true')
@@ -136,8 +163,10 @@ def test_e1_signal_subset(page, browser_server):
 
 def test_e3_bank_counts(page, browser_server, browser_data):
     with sqlite3.connect(browser_data / 'data/exam.db') as db:
-        db.executemany("INSERT INTO tasks(pool,title,body,kind) VALUES(23,?, 'Условие', 'text')",
-                       [(f'КонтрольПоиска{i:02}',) for i in range(21)])
+        db.executemany(
+            "INSERT INTO tasks(pool,title,body,kind) VALUES(23,?, 'Условие', 'text')",
+            [(f'КонтрольПоиска{i:02}',) for i in range(21)],
+        )
         total = db.execute('SELECT COUNT(*) FROM tasks WHERE deleted=0').fetchone()[0]
     teacher_page(page, browser_server)
     page.locator('#admin-tab-variants').click()
@@ -197,11 +226,13 @@ def test_e4_separate_forms(page, browser_server):
     form.evaluate('(el)=>el.scrollIntoView({block:"center"})')
     capture(page, 'edited')
     assert 'новые изменения' in form.inner_text()
-    page.route(url, lambda route: route.fulfill(status=503, json={'detail':'Сбой записи'}), times=1)
+    page.route(
+        url, lambda route: route.fulfill(status=503, json={'detail': 'Сбой записи'}), times=1
+    )
     form.get_by_role('button').click()
     expect(form).to_contain_text('Не удалось сохранить')
     expect(duration).to_have_value('81')
-    page.route(url, lambda route: route.fulfill(json={'ok':True}), times=1)
+    page.route(url, lambda route: route.fulfill(json={'ok': True}), times=1)
     form.get_by_role('button').click()
     expect(form).to_contain_text('Сохранено')
     expect(form.locator('.settings-unsaved')).not_to_be_visible()

@@ -28,8 +28,11 @@ def test_c1_conflict(page, student_account, browser_server):
     login_student(page, student_account)
     start_training(page)
     eid = page.evaluate('examData.exam.id')
-    assert page.request.put(f'{browser_server}/api/answers/13',
-                            headers={'X-Requested-With': 'EGE'}, data=dict(exam_id=eid, text='42')).ok
+    assert page.request.put(
+        f'{browser_server}/api/answers/13',
+        headers={'X-Requested-With': 'EGE'},
+        data=dict(exam_id=eid, text='42'),
+    ).ok
     page.locator('#answer').fill('73')
     expect(page.locator('#message')).to_contain_text('другом окне')
     page.reload()
@@ -45,7 +48,10 @@ def test_c1_conflict(page, student_account, browser_server):
     page.locator('#apply-local-draft').click()
     expect(page.locator('#saved')).to_have_text('Сохранено')
     expect(task).to_have_attribute('data-mark', '●')
-    assert page.request.get(f'{browser_server}/api/exam?exam_id={eid}').json()['answers'][0]['text'] == '73'
+    assert (
+        page.request.get(f'{browser_server}/api/exam?exam_id={eid}').json()['answers'][0]['text']
+        == '73'
+    )
 
 
 def test_c1_export(page, student_account):
@@ -64,6 +70,7 @@ def test_c1_export(page, student_account):
     with page.expect_download() as download:
         button.click()
     import json
+
     drafts = json.loads(download.value.path().read_text(encoding='utf8'))
     assert [row['draft']['text'] for row in drafts] == ['73', '74']
 
@@ -74,7 +81,9 @@ def test_c1_retry_finish(page, student_account):
     page.route('**/api/finish?*', lambda r: r.abort())
     page.locator('#finish').click()
     page.locator('#confirm-finish').click()
-    page.wait_for_function("!document.querySelector('#finish-review') || document.querySelector('#finish-review-status').textContent.includes('Не удалось')")
+    page.wait_for_function(
+        "!document.querySelector('#finish-review') || document.querySelector('#finish-review-status').textContent.includes('Не удалось')"
+    )
     capture(page, 'retry')
     expect(page.locator('#confirm-finish')).to_contain_text('Повторить сдачу')
     page.unroute('**/api/finish?*')
@@ -86,8 +95,11 @@ def test_c1_live_choice(page, student_account, browser_server):
     login_student(page, student_account)
     start_training(page)
     eid = page.evaluate('examData.exam.id')
-    assert page.request.put(f'{browser_server}/api/answers/13',
-                            headers={'X-Requested-With': 'EGE'}, data=dict(exam_id=eid, text='42')).ok
+    assert page.request.put(
+        f'{browser_server}/api/answers/13',
+        headers={'X-Requested-With': 'EGE'},
+        data=dict(exam_id=eid, text='42'),
+    ).ok
     page.locator('#answer').fill('73')
     expect(page.locator('#draft-comparison')).to_contain_text('42')
     expect(page.locator('#answer')).not_to_be_editable()
@@ -204,24 +216,43 @@ def test_c4_content(page, student_account):
     login_student(page, student_account)
     start_training(page)
     # Примеры L1 из baseline_lab.py плюс длинные последовательности.
-    rows = [['', 'A', 'B', 'C', 'D'], ['A', '', 12, 5, 24], ['B', 12, '', 3, 4],
-            ['C', 5, 3, '', 15], ['D', 24, 4, 15, '']]
-    matrix = '<table>' + ''.join('<tr>' + ''.join(f'<td>{x}</td>' for x in row)
-                                + '</tr>' for row in rows) + '</table>'
-    source = (r'Определите число наборов.\[F=((x\land\neg y)\lor(z\rightarrow x))\land((w\rightarrow y)\lor(z\land\neg w))\]'
-              + '<table><tr>' + ''.join(f'<td>{i:04b}</td>' for i in range(1, 11))
-              + '</tr></table>Матрица дорог' + matrix + r'\(L=\sum_{i=1}^{n}d_i\)'
-              + '\n' + '010001' * 24 + '\n' + '1234567890' * 10)
+    rows = [
+        ['', 'A', 'B', 'C', 'D'],
+        ['A', '', 12, 5, 24],
+        ['B', 12, '', 3, 4],
+        ['C', 5, 3, '', 15],
+        ['D', 24, 4, 15, ''],
+    ]
+    matrix = (
+        '<table>'
+        + ''.join('<tr>' + ''.join(f'<td>{x}</td>' for x in row) + '</tr>' for row in rows)
+        + '</table>'
+    )
+    source = (
+        r'Определите число наборов.\[F=((x\land\neg y)\lor(z\rightarrow x))\land((w\rightarrow y)\lor(z\land\neg w))\]'
+        + '<table><tr>'
+        + ''.join(f'<td>{i:04b}</td>' for i in range(1, 11))
+        + '</tr></table>Матрица дорог'
+        + matrix
+        + r'\(L=\sum_{i=1}^{n}d_i\)'
+        + '\n'
+        + '010001' * 24
+        + '\n'
+        + '1234567890' * 10
+    )
     page.evaluate('body=>{examData.answers[0].body=body;renderExam()}', source)
     page.set_viewport_size(dict(width=390, height=844))
     body = page.locator('.exam-layout .body').first
-    body.evaluate("e=>e.scrollIntoView()")
+    body.evaluate('e=>e.scrollIntoView()')
     capture(page, 'content')
-    body.evaluate("e=>e.scrollIntoView()")
-    assert body.locator('td').first.evaluate("""e=>{
+    body.evaluate('e=>e.scrollIntoView()')
+    assert (
+        body.locator('td').first.evaluate("""e=>{
         const r=document.createRange(); r.selectNodeContents(e);
         return r.getClientRects().length
-    }""") == 1
+    }""")
+        == 1
+    )
     expect(body.locator('td').first).to_have_text('0001')
     expect(body.locator('tr')).to_have_count(6)
     assert page.evaluate('examData.answers[0].body') == source
@@ -236,7 +267,9 @@ def test_c4_content(page, student_account):
         expect(region).to_be_focused()
         for _ in range(15):
             page.keyboard.press('ArrowRight')
-        page.wait_for_function('e=>e.scrollLeft+e.clientWidth>=e.scrollWidth-1', arg=region.element_handle())
+        page.wait_for_function(
+            'e=>e.scrollLeft+e.clientWidth>=e.scrollWidth-1', arg=region.element_handle()
+        )
     expect(body.locator('.katex-error')).to_have_count(0)
 
 
@@ -263,12 +296,17 @@ def test_c5_sessions(page, student_account, browser_data, browser_server):
 
     now = int(time.time())
     with sqlite3.connect(browser_data / 'data' / 'exam.db') as db:
-        uid = db.execute('SELECT id FROM users WHERE access_code=?', (student_account['access_code'],)).fetchone()[0]
+        uid = db.execute(
+            'SELECT id FROM users WHERE access_code=?', (student_account['access_code'],)
+        ).fetchone()[0]
         for title, offset in [('Позже', 3600), ('Сейчас', -300), ('Ранее', -7200)]:
             sid = db.execute(
                 "INSERT INTO exam_sessions(title,group_name,duration,starts_at,ends_at,status,created) VALUES(?,'',30,?,?,'running',?)",
-                (title, now+offset, now+offset+1800, now)).lastrowid
-            db.execute('INSERT INTO exam_session_members(session_id,user_id) VALUES(?,?)', (sid, uid))
+                (title, now + offset, now + offset + 1800, now),
+            ).lastrowid
+            db.execute(
+                'INSERT INTO exam_session_members(session_id,user_id) VALUES(?,?)', (sid, uid)
+            )
     page.evaluate('Date.now=()=>0')
     login_student(page, student_account)
     page.locator('[data-start-session]').scroll_into_view_if_needed()
@@ -278,7 +316,7 @@ def test_c5_sessions(page, student_account, browser_data, browser_server):
     expect(early).to_contain_text('ещё не началась')
     expect(late).to_contain_text('Время доступа истекло')
     expect(page.locator('[data-start-session]')).to_have_count(1)
-    sessions = page.request.get(browser_server+'/api/my-exams').json()['sessions']
+    sessions = page.request.get(browser_server + '/api/my-exams').json()['sessions']
     assert [s.get('unavailable_reason') for s in sessions] == ['early', None, 'expired']
 
 
