@@ -169,6 +169,35 @@ function bindVariantActions(panel,variants,groups){
   button.disabled=true;try{await api('/admin/fixed-variants/'+variant.id,{revision:variant.revision},'DELETE');await teacher();notice('Вариант удалён из списка и закрыт для новой выдачи. Начатые работы сохранены.')}finally{button.disabled=false}
  }));
 }
+function bindVariantProgress(form,currentLinked=true){
+ const bar=document.createElement('div');
+ bar.className='variant-progress';
+ bar.innerHTML='<span role="status"></span><button type="button" class="secondary">К пропуску</button>';
+ form.prepend(bar);
+ const jump=bar.querySelector('button'),group=form.elements.linked_group;
+ const slots=Array.from({length:27},(_,i)=>form.elements['task_'+(i+1)]);
+ const linkedSelected=()=>group.value==='current'?currentLinked:!!group.value;
+ function update(){
+  const missing=slots.filter(field=>!field.value);
+  const linked=linkedSelected();
+  const numbers=missing.filter(field=>!field.disabled).map(field=>field.name.slice(5));
+  const text=[`Выбрано: ${slots.length-missing.length} из 27`,linked?'Связка 19–21 выбрана':'Связка 19–21 не выбрана'];
+  if(numbers.length)text.push('Не выбрано: '+numbers.slice(0,5).join(', ')+(numbers.length>5?'…':''));
+  bar.querySelector('span').textContent=text.join(' · ');
+  jump.hidden=linked&&!missing.length;
+ }
+ jump.onclick=()=>{
+  const target=linkedSelected()?slots.find(field=>!field.value):group;
+  if(target){
+   target.scrollIntoView({block:'center'});
+   target.focus({preventScroll:true});
+  }
+ };
+ form.addEventListener('change',event=>{
+  if(event.target===group||slots.includes(event.target))update();
+ });
+ update();
+}
 function openVariantEditor(variant,groups){
  if(variant.practice)return openPracticeEditor(variant);
  const dialog=contentDialog('Редактирование варианта №'+variant.id),body=dialog.querySelector('#content-dialog-body'),original=new Map(variant.tasks.map(task=>[task.pool,task]));
@@ -178,7 +207,7 @@ function openVariantEditor(variant,groups){
  form.elements.linked_group.onchange=()=>{const choice=form.elements.linked_group.value,group=available.find(g=>g.id===Number(choice));for(const n of [19,20,21]){const select=form.elements['task_'+n],task=choice==='current'?original.get(n):group?.tasks.find(t=>t.pool===n);select.replaceChildren(new Option(variant.practice?'Не включать':'Выберите задание',''));if(task)select.add(new Option('№'+task.id+' · '+task.title,task.id));select.value=task?String(task.id):''}};
  form.onsubmit=async event=>{event.preventDefault();const values={title:form.elements.title.value,duration:variantDuration(form),revision:variant.revision,task_ids:Array.from({length:27},(_,i)=>Number(form.elements['task_'+(i+1)].value)).filter(Boolean)},button=form.querySelector('button:not([type])');button.disabled=true;
   try{const result=await api('/admin/fixed-variants/'+variant.id,values,'PUT');dialog.close();await teacher();notice(result.unchanged?'Изменений нет.':result.versioned?'Создана новая редакция №'+result.id+'. Новый код: '+result.variant_code+'. Прежние назначения и работы сохранены.':'Вариант обновлён. Код сохранён: '+result.variant_code)}catch(error){status.textContent=error.message}finally{button.disabled=false}
- };bindTaskChoices(body);dialog.showModal();
+ };bindVariantProgress(form,variant.linked_group_valid);bindTaskChoices(body);dialog.showModal();
 }
 function setupPracticePicker(form,initial=[]){
  const chosen=new Map(initial.map(task=>[task.id,{id:task.id,pool:(task.pool-1)%27+1,title:task.title}]));
@@ -551,8 +580,10 @@ function bindTaskChoices(panel){
   const tools=document.createElement('div');tools.className='task-picker';tools.innerHTML='<input type="search" maxlength="200" placeholder="Поиск задания по названию или номеру" aria-label="Поиск в пуле"><label>Тема<input data-choice-topic maxlength="60" placeholder="Точное название темы"></label><label>Сложность<select data-choice-difficulty><option value="">Любая</option><option value="basic">Базовая</option><option value="medium">Средняя</option><option value="hard">Высокая</option><option value="unset">Не указана</option></select></label><label>Не дольше, минут<input data-choice-minutes type="number" min="0" max="1440" value="0"></label><button type="button" class="secondary">Найти</button><button type="button" class="secondary" data-prev>←</button><span role="status"></span><button type="button" class="secondary" data-next>→</button>';(select.closest('label')||select).after(tools);const topicId='choice-topics-'+panel.id+'-'+pool;tools.querySelector('[data-choice-topic]').setAttribute('list',topicId);const topics=document.createElement('datalist');topics.id=topicId;tools.append(topics);
   let page=1,request=0,loaded=false;
   async function load(){
-   const id=++request,chosen=select.selectedOptions[0]?.cloneNode(true),value=select.value;
+   const id=++request;
    const result=await api('/admin/lists/tasks?'+listQuery({pool,choices:true,page,page_size:20,q:tools.querySelector('input').value,topic:tools.querySelector('[data-choice-topic]').value,difficulty:tools.querySelector('[data-choice-difficulty]').value,max_minutes:Number(tools.querySelector('[data-choice-minutes]').value)}));if(id!==request)return;
+   // Пока шёл поиск, преподаватель мог изменить или снять выбор.
+   const chosen=select.selectedOptions[0],value=select.value;
    topics.innerHTML=(result.topics||[]).map(topic=>`<option value="${esc(topic)}"></option>`).join('');page=result.page;loaded=true;select.replaceChildren(new Option('Выберите задание',''));for(const task of result.tasks)select.add(new Option('№'+task.id+' · '+task.title+(task.difficulty?' · '+difficultyTitle(task.difficulty):'')+(task.estimated_minutes?' · '+task.estimated_minutes+' мин.':''),task.id));
    if(value&&!result.tasks.some(t=>String(t.id)===value))select.add(chosen);select.value=value;tools.querySelector('span').textContent=page+'/'+result.pages+' · '+result.total+(value&&!result.tasks.some(t=>String(t.id)===value)?' · Выбранное задание вне фильтра/страницы сохранено':'');tools.querySelector('[data-prev]').disabled=page<=1;tools.querySelector('[data-next]').disabled=page>=result.pages;
   }
