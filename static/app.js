@@ -440,7 +440,7 @@ function referenceSummary(task){
  const size=task.answer_rows&&task.answer_cols?` · Таблица ${task.answer_rows} × ${task.answer_cols}`:'';
  const type=answerTypes[task.kind]||task.kind;
  const reference=task.expected?.trim()?formatAnswerReferences(task,[task.expected],esc):'<span class="muted">Основной эталон не задан</span>';
- return `<p>Тип ответа: ${esc(type)}${size}</p><div class="task-reference"><strong>Эталон</strong><div class="scroll">${reference}</div></div>`;
+ return `<p>Тип ответа: ${esc(type)}${size}</p><div class="task-reference"><strong>Эталон:</strong> <div class="scroll">${reference}</div></div>`;
 }
 function layoutFields(task){return `<fieldset><legend>Окно ответа</legend><p class="muted">Для обычного поля укажите 0 и 0. Для таблицы задайте строки и столбцы.</p><label>Строки<input name="answer_rows" type="number" min="0" max="50" step="1" value="${task.answer_rows||0}"></label><label>Столбцы<input name="answer_cols" type="number" min="0" max="20" step="1" value="${task.answer_cols||0}"></label></fieldset>`}
 function scalarAnswerField(task,value,disabled=false,id='answer'){
