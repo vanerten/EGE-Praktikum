@@ -134,4 +134,4 @@
 
 ## Лицензия
 
-Отдельная лицензия на исходный код проекта пока не указана. Условия сторонних компонентов приведены в [KaTeX](static/vendor/katex/LICENSE), [Pyodide](static/vendor/pyodide/LICENSE) и [Python](static/vendor/pyodide/PYTHON-LICENSE). Перед передачей собственных подборок проверьте права на задания и вложения.
+Исходный код ЕГЭ-Практикума распространяется по [лицензии MIT](LICENSE). У сторонних компонентов действуют собственные лицензии — [KaTeX](static/vendor/katex/LICENSE), [Pyodide](static/vendor/pyodide/LICENSE) и [Python](static/vendor/pyodide/PYTHON-LICENSE). Перед передачей собственных подборок проверьте права на задания и вложения.
