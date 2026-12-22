@@ -99,7 +99,6 @@ body.python-docked.notes-docked .python-window.docked[open]{inset:0 0 auto auto;
 
 .training-pools{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin:16px 0}.python-highlight{position:relative;overflow:hidden;background:var(--surface-inset);border-radius:6px}.python-highlight>pre,.python-highlight>textarea{font-family:Consolas,monospace;font-size:var(--code-font,15px);line-height:1.5;tab-size:4;white-space:pre-wrap;overflow-wrap:break-word;letter-spacing:normal;padding:10px;border:1px solid transparent;margin:0}.python-highlight>pre{position:absolute;inset:0;overflow:hidden;pointer-events:none;color:var(--text);background:transparent}.python-highlight>textarea{position:relative;display:block;width:100%;background:transparent;color:transparent!important;caret-color:var(--text);resize:vertical}.python-highlight>textarea::selection{background:#82b7ff55}.py-keyword{color:#d8a6ff;font-weight:normal}.py-string{color:#a3d5a4}.py-number{color:#f4c48a}.py-comment{color:#a5b3a2;font-style:normal}.py-builtin{color:var(--link)}
 
-@media(forced-colors:active){.python-highlight>textarea{color:CanvasText!important}.python-highlight>pre{display:none}}
 
 /* Единые формы, поверхности и состояния в стилистике Windows 11. */
 body{min-height:100vh;background:radial-gradient(ellipse at top left,#23314355,transparent 65%),var(--surface-base);line-height:1.5}
