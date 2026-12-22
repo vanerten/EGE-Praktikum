@@ -298,7 +298,7 @@ body.python-docked.notes-docked .python-window .python-window-header{padding:6px
 .student-profile-link .student-placement{display:block;min-width:0;color:var(--muted);font-size:13px;font-weight:400;margin:0;overflow-wrap:anywhere}
 .student-profile-link .student-registration{display:block;margin:0;color:var(--muted);font-size:13px;font-weight:400;white-space:nowrap}
 @media(max-width:1000px){.student-profile-link{grid-template-columns:minmax(0,1fr) auto auto;gap:6px 12px}.student-profile-link .student-placement{grid-column:1/-1;grid-row:2}.student-profile-link .student-registration{grid-column:3;grid-row:1}}
-@media(max-width:600px){.student-profile-link{grid-template-columns:minmax(0,1fr) auto;gap:5px}.student-profile-link .student-registration{grid-column:1/-1;grid-row:3;white-space:normal}.student-profile-link .student-placement{grid-column:1/-1;grid-row:2}}
+@media(max-width:600px){.student-profile-link{grid-template-columns:minmax(0,1fr) auto;gap:5px}.student-profile-link .student-registration{grid-column:1/-1;grid-row:3;white-space:normal}}
 .profile-placement{flex:1.5 1 230px;background:var(--surface-inset)}
 .profile-placement details{margin-top:auto}
 .profile-placement input{min-width:0}
