@@ -123,6 +123,7 @@ def test_bank_table_edges(page, browser_server, theme, request):
     assert min(values.values()) >= 3, values
 
 
+@pytest.mark.usefixtures('python_for_new_work')
 def test_theme_preserves_conflict_and_modal(page, student_account, browser_server):
     from conftest import login_student, start_training
     from playwright.sync_api import expect

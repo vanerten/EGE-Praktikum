@@ -59,6 +59,7 @@ def test_student_theme_on_another_pc(page, student_account, browser_engine, brow
         expect(second.locator('html')).to_have_css('color-scheme', 'dark')
 
 
+@pytest.mark.usefixtures('python_for_new_work')
 def test_theme_keeps_student_answer(page, student_account):
     login_student(page, student_account)
     start_training(page)
@@ -96,6 +97,7 @@ def test_theme_without_storage(page):
     expect(page.locator('html')).to_have_css('color-scheme', 'dark')
 
 
+@pytest.mark.usefixtures('python_for_new_work')
 def test_theme_during_timed_exam(page, student_account, browser_server):
     page.set_viewport_size(dict(width=1366, height=768))
     login_student(page, student_account)
