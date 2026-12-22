@@ -94,6 +94,7 @@ def initialize(
         ('exams', 'paused_remaining', 'REAL'),
         ('exams', 'archive_label', "TEXT NOT NULL DEFAULT ''"),
         ('users', 'archive_label', "TEXT NOT NULL DEFAULT ''"),
+        ('users', 'theme', "TEXT NOT NULL DEFAULT 'dark' CHECK(theme IN ('dark','light'))"),
     ):
         if column not in [r[1] for r in connection.execute(f'PRAGMA table_info({table})')]:
             connection.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')

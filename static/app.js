@@ -40,8 +40,42 @@ async function api(url,data,method){
 }
 function run(f){return async e=>{e?.preventDefault();try{notice('');await f(e)}catch(err){if(!err.answerSave)notice(err.message)}}}
 function links(files){return files.map(f=>`${f.image_type&&f.task_id?`<figure class="task-image"><img src="/api/files/${esc(f.id)}?inline=true" alt="${esc(f.name)}" loading="lazy"><figcaption>${esc(f.name)}</figcaption></figure>`:''}<p><a href="/api/files/${esc(f.id)}">Скачать: ${esc(f.name)}</a></p>`).join('')}
+function applyTheme(theme){
+ const light=theme==='light';
+ document.documentElement.dataset.theme=light?'light':'dark';
+ document.querySelector('meta[name="theme-color"]').content=light?'#ffffff':'#202228';
+ document.querySelector('#theme-toggle').textContent=light?'Тёмная тема':'Светлая тема';
+}
+async function switchTheme(event){
+ const button=event.currentTarget,account=me;
+ if(button.hasAttribute('aria-busy'))return;
+ const status=document.querySelector('#theme-status');
+ status.textContent='';
+ const theme=document.documentElement.dataset.theme==='light'?'dark':'light';
+ applyTheme(theme);
+ if(!account){
+  try{localStorage.setItem('ege.theme',theme)}
+  catch{status.textContent='Тема экрана входа изменена до перезагрузки страницы.'}
+  return;
+ }
+ button.setAttribute('aria-busy','true');
+ try{
+  await api('/me/theme',{user_id:account.id,theme},'PUT');
+  account.theme=theme;
+ }catch(error){
+  if(me===account){
+   applyTheme(account.theme);
+   status.textContent='Не удалось подтвердить сохранение темы. '+error.message;
+  }
+ }finally{button.removeAttribute('aria-busy')}
+}
 async function boot(){
  clearInterval(timer);
+ const themeButton=document.querySelector('#theme-toggle');
+ document.querySelector('#theme-status').textContent='';
+ themeButton.disabled=true;
+ themeButton.onclick=switchTheme;
+ applyTheme(document.documentElement.dataset.theme);
  const identity=document.querySelector('#identity'),logout=document.querySelector('#logout');
  document.querySelector('#teacher-entry').hidden=true;
  root.innerHTML='<p role="status">Проверяем вход…</p>';
@@ -51,6 +85,7 @@ async function boot(){
    throw Error('Сервер вернул некорректный ответ. Проверьте подключение к школьной сети.');
   }
   me=account;
+  applyTheme(me.theme);
   root.innerHTML='<p role="status">Открываем кабинет…</p>';
   await(me.role==='teacher'?teacher():studentHome());
   identity.textContent=me.name+' · '+(me.role==='teacher'?'Учитель':'Ученик');
@@ -58,13 +93,14 @@ async function boot(){
  }catch(error){
   const title=me?'Не удалось открыть кабинет':'Не удалось проверить вход';
   me=null;
+  try{applyTheme(localStorage.getItem('ege.theme'))}catch{applyTheme('dark')}
   logout.hidden=true;
   if(error.status===401)return auth();
   const reason=error.status===403?'Доступ запрещён. Обратитесь к учителю или администратору.':
    error.status?'Сервер вернул ошибку '+error.status+'. Повторите попытку позже.':error.message;
   root.innerHTML=`<section class="auth"><h2>${title}</h2><p role="alert">${esc(reason)}</p><button id="retry-boot">Повторить</button></section>`;
   document.querySelector('#retry-boot').onclick=boot;
- }
+ }finally{themeButton.disabled=false}
 }
 function auth(){if(typeof stopBackgroundJob==='function'){for(const name of ['heartbeat','home','monitor'])stopBackgroundJob(name)}if(typeof selectedWorks!=='undefined')selectedWorks.clear();if(typeof selectedStudents!=='undefined')selectedStudents.clear();root.innerHTML=`<div class="auth-sections"><section class="auth"><h2>Вход ученика</h2><form id="student-login"><label>Фамилия<input name="last_name" required maxlength="100" autocomplete="family-name"></label><label>Введите код входа<input name="access_code" type="text" inputmode="numeric" pattern="[0-9]{5}" minlength="5" maxlength="5" autocomplete="off" required></label><button>Войти</button></form></section><section class="auth"><h2>Регистрация ученика</h2><form id="student-register"><label>Фамилия<input name="last_name" required maxlength="100" autocomplete="family-name"></label><label>Имя<input name="first_name" required maxlength="100" autocomplete="given-name"></label>
 <fieldset><legend>Класс (необязательно)</legend>

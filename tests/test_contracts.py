@@ -17,7 +17,15 @@ def test_openapi_contract(tmp_path, monkeypatch):
 def test_student_response_and_export_contract(tmp_path, monkeypatch):
     app, teacher, student, headers = setup(tmp_path, monkeypatch)
     identity = student.get('/api/me').json()
-    assert set(identity) == {'id', 'name', 'first_name', 'last_name', 'role', 'access_code'}
+    assert set(identity) == {
+        'id',
+        'name',
+        'first_name',
+        'last_name',
+        'role',
+        'access_code',
+        'theme',
+    }
     assert set(student.get('/api/my-exams').json()) == {
         'exams',
         'sessions',

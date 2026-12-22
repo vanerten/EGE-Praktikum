@@ -4283,6 +4283,44 @@
         "summary": "Me"
       }
     },
+    "/api/me/theme": {
+      "put": {
+        "operationId": "update_theme_api_me_theme_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Values",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Theme"
+      }
+    },
     "/api/my-exams": {
       "get": {
         "operationId": "my_exams_api_my_exams_get",

@@ -838,6 +838,7 @@ def test_migrate_unique_exam_history(tmp_path, monkeypatch):
         '/api/login', json=student_credentials({'first_name': 'Иван', 'last_name': 'Иванов'})
     )
     assert student.get('/api/my-exams').json()['exams'][0]['id'] == 17
+    assert student.get('/api/me').json()['theme'] == 'dark'
     assert student.get('/api/exam?exam_id=17').json()['answers'][0]['text'] == '2'
     assert student.get('/api/files/oldfile').content == b'Old'
     backups = list((tmp_path / 'backups').glob('before-exam-history-*.sqlite3'))

@@ -456,9 +456,23 @@ def classroom_connection(request: Request):
 @app.get('/api/me')
 def me(request: Request):
     u = user(request)
-    return {k: u[k] for k in ('id', 'name', 'first_name', 'last_name', 'role', 'access_code')} | (
-        {'login': u['login']} if u['role'] == 'teacher' else {}
-    )
+    return {
+        k: u[k] for k in ('id', 'name', 'first_name', 'last_name', 'role', 'access_code', 'theme')
+    } | ({'login': u['login']} if u['role'] == 'teacher' else {})
+
+
+@app.put('/api/me/theme')
+def update_theme(request: Request, values: dict):
+    u = user(request)
+    # В соседней вкладке за это время могли войти под другим профилем.
+    if values.get('user_id') != u['id']:
+        raise HTTPException(409, 'Профиль изменился. Обновите страницу.')
+    theme = values.get('theme')
+    if theme not in ('dark', 'light'):
+        raise HTTPException(400, 'Выберите светлую или тёмную тему.')
+    with db() as c:
+        c.execute('UPDATE users SET theme=? WHERE id=?', (theme, u['id']))
+    return {'theme': theme}
 
 
 @app.get('/api/admin/bank/export')
