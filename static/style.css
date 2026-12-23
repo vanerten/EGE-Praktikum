@@ -409,3 +409,46 @@ main:has(.teacher-heading){margin-top:12px}
 .settings-tabs button{white-space:normal;overflow-wrap:anywhere;min-width:0}
 .settings-tabs{flex-wrap:wrap}
 .settings-count,.settings-saved{font-weight:600}
+
+@media(forced-colors:active){
+ .admin-tabs button[aria-selected=true]{text-decoration:underline 3px;text-underline-offset:4px}
+}
+#manual-review{width:min(1500px,calc(100vw - 20px));max-height:calc(100dvh - 20px);color:var(--text);background:var(--surface)}
+#manual-review .student-work-dialog-header{padding:8px 14px}
+#manual-review .student-work-dialog-content{padding:12px;overflow:auto}
+#manual-review :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+#manual-review [hidden]{display:none}
+#manual-review .review-list [data-expand-grade]{white-space:nowrap;padding-inline:6px}
+#manual-review :is(button,input,select){padding:8px 10px;margin:0;max-width:100%}
+#manual-review :is(p,h3,h4){margin:6px 0}
+.review-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.review-bar label{margin:0;min-width:0}
+.review-bar select{width:auto}
+.review-list{overflow:auto;max-height:54vh;margin:10px 0;border:1px solid var(--field-edge)}
+.review-list>table{width:100%;table-layout:fixed;min-width:880px}
+.review-list>table>thead th{position:sticky;top:0;background:var(--surface-raised);z-index:1}
+.review-list>table>tbody>tr>td,.review-list>table>thead th{padding:9px;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.review-list th:first-child{width:7%}
+.review-list th:nth-child(2){width:18%}
+.review-list th:nth-child(5){width:132px}
+.review-list td[data-label="Балл"]{white-space:nowrap}
+.review-list th:nth-child(6){width:16%}
+.review-list th:last-child{width:120px}
+.review-list [data-score]{width:70px}
+.review-list pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.review-value{max-height:8em;overflow:auto}
+.review-list [data-full]{background:var(--surface-inset)}
+.review-list [data-full] img{max-width:100%}
+.review-list [data-state=dirty],.review-list [data-state=error]{background:var(--warning-surface)}
+.review-list [data-state=saved]{background:var(--success-surface)}
+@media(max-width:940px){
+ .review-list>table,.review-list>table>tbody,.review-list>table>tbody>tr>td{display:block;min-width:0}
+ .review-list>table>thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .review-list>table>tbody>tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:2px solid var(--field-edge)}
+ .review-list>table>tbody>tr>td:first-child,.review-list>table>tbody>tr>td:nth-child(2),.review-list>table>tbody>tr>td:last-child{grid-column:1/-1}
+ .review-list td[data-label]::before{content:attr(data-label);display:block;font-weight:600;margin-bottom:4px}
+ #manual-review .student-work-dialog-header{flex-wrap:nowrap}
+ #manual-review .student-work-dialog-header h2{font-size:17px}
+ .review-list{max-height:none;overflow:visible}
+ .review-list>table>tbody>tr>td{min-width:0}
+}

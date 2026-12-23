@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from analytics import csv_report, report as analytics_report
+from analytics import answers_xlsx, csv_report, report as analytics_report
 from audit_log import (
     describe,
     action_context,
@@ -705,7 +705,7 @@ def export_analytics(
     subgroup: Placement = None,
     variant_id: int | None = Query(None, ge=1, le=2**63 - 1),
 ):
-    if kind not in ('matrix', 'details', 'statistics'):
+    if kind not in ('matrix', 'details', 'statistics', 'xlsx'):
         raise HTTPException(400, 'Неизвестный вид ведомости')
     data = analytics_data(
         request,
@@ -713,11 +713,20 @@ def export_analytics(
         day,
         include_running,
         mode,
-        include_details=kind == 'details',
+        include_details=kind in ('details', 'xlsx'),
         class_name=class_name,
         subgroup=subgroup,
         variant_id=variant_id,
     )
+    if kind == 'xlsx':
+        return Response(
+            answers_xlsx(data),
+            media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            headers={
+                'Content-Disposition': f'attachment; filename="ege-{mode}-answers.xlsx"',
+                'Cache-Control': 'no-store',
+            },
+        )
     return Response(
         csv_report(data, kind),
         media_type='text/csv; charset=utf-8',
@@ -1526,6 +1535,101 @@ async def add_task(request: Request):
     return {'id': tid}
 
 
+def correction_ids(c, old):
+    """Only follow recorded predecessors with the same statement and attachments."""
+
+    def attachments(tid):
+        files = []
+        for f in c.execute('SELECT id,name FROM files WHERE task_id=?', (tid,)):
+            with (DATA / 'files' / f['id']).open('rb') as stream:
+                files.append((f['name'], hashlib.file_digest(stream, 'sha256').digest()))
+        return sorted(files)
+
+    ids = [old['id']]
+    keys = ('pool', 'body', 'kind', 'answer_rows', 'answer_cols')
+    while True:
+        previous = c.execute(
+            'SELECT t.* FROM tasks t JOIN task_replacements r ON t.id=r.previous_id WHERE r.next_id=?',
+            (ids[-1],),
+        ).fetchall()
+        if len(previous) != 1:
+            break
+        prior = previous[0]
+        if prior['id'] in ids or any(prior[k] != old[k] for k in keys):
+            break
+        try:
+            if attachments(prior['id']) != attachments(ids[-1]):
+                break
+        except OSError:
+            break
+        ids.append(prior['id'])
+    return ids
+
+
+def correct_shared_task(c, old, task, rules, values, regrade):
+    ids = correction_ids(c, old)
+    marks = ','.join('?' for _ in ids)
+    answers = c.execute(
+        f'SELECT exam_id,pool,score FROM answers WHERE task_id IN ({marks}) ORDER BY exam_id,pool',
+        ids,
+    ).fetchall()
+    variants = c.execute(
+        f'SELECT DISTINCT variant_id FROM fixed_variant_tasks WHERE task_id IN ({marks}) ORDER BY variant_id',
+        ids,
+    ).fetchall()
+    can_grade = bool(answer_references(task[4], rules))
+    preview = dict(
+        works=len({a['exam_id'] for a in answers}),
+        manual=sum(a['score'] is not None for a in answers),
+        versions=len(ids),
+        variants=len(variants),
+        regrade=regrade,
+        automatic=can_grade,
+        typo=task[2] != old['body'],
+    )
+    if answers or variants or len(ids) > 1 or preview['typo']:
+        scope = [
+            ids,
+            old['revision'],
+            task,
+            rules,
+            regrade,
+            [tuple(a) for a in answers],
+            [row[0] for row in variants],
+        ]
+        token = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+        if not values.get('confirmation'):
+            return {'preview': preview | {'token': token}}
+        if values['confirmation'] != token:
+            raise HTTPException(
+                409, 'Состав работ или оценки изменились. Проверьте данные ещё раз.'
+            )
+    if regrade:
+        # Store an explicit exception only for existing attempts with manual grading.
+        auto_rules = json.dumps(json.loads(rules) | {'auto_correction': True}, ensure_ascii=False)
+        config = load_scoring(c)
+        exams = c.execute(
+            f'SELECT DISTINCT e.id,e.scoring_snapshot FROM exams e JOIN answers a ON a.exam_id=e.id WHERE a.task_id IN ({marks})',
+            ids,
+        )
+        for exam in exams:
+            manual = exam_scoring(exam, config)['tasks'][old['pool'] - 1]['mode'] == 'manual'
+            c.execute(
+                f'UPDATE answers SET recheck_expected=NULL,recheck_rules=?,score=CASE WHEN ? THEN NULL ELSE score END WHERE exam_id=? AND task_id IN ({marks})',
+                (auto_rules if manual and can_grade else None, can_grade, exam['id'], *ids),
+            )
+    for prior in ids[1:]:
+        if regrade:
+            c.execute(
+                'UPDATE tasks SET expected=?,grading_rules=?,revision=revision+1 WHERE id=?',
+                (task[4], rules, prior),
+            )
+        if preview['typo']:
+            c.execute('UPDATE tasks SET body=?,revision=revision+1 WHERE id=?', (task[2], prior))
+    describe('Исправлено задание в связанных работах', ids)
+    return {'corrected': preview}
+
+
 @app.put('/api/admin/tasks/{tid}')
 async def edit_task(tid: int, request: Request):
     user(request, True)
@@ -1550,10 +1654,36 @@ async def edit_task(tid: int, request: Request):
                 raise HTTPException(
                     409, 'Задание уже изменено. Обновите страницу перед сохранением.'
                 )
+            mode = values.get('edit_mode')
+            if mode and task[2] == old['body'].replace('\r\n', '\n').replace('\r', '\n'):
+                task = (*task[:2], old['body'], *task[3:])
+            same_format = task[3] == old['kind'] and layout == (
+                old['answer_rows'],
+                old['answer_cols'],
+            )
+            typo = task[2] != old['body']
+            if mode == 'typo' and not same_format:
+                raise HTTPException(
+                    400, 'Изменение формата требует новой версии. Снимите отметку об опечатке.'
+                )
+            correct = same_format and (mode == 'typo' or (mode == 'correct' and not typo))
+            if not correct and values.get('sync_previous') is True:
+                raise HTTPException(
+                    400,
+                    'Для перепроверки сохраните исходный формат и условие или подтвердите исправление опечатки.',
+                )
+            if correct and values.get('revision') != old['revision']:
+                raise HTTPException(409, 'Обновите задание перед исправлением.')
+            regrade = (
+                task[4] != old['expected']
+                or json.loads(rules) != json.loads(validate_rules(dict(old), check_table=False))
+                or values.get('sync_previous') is True
+            )
             if (
-                task == tuple(old[k] for k in ('pool', 'title', 'body', 'kind', 'expected'))
-                and layout == (old['answer_rows'], old['answer_cols'])
-                and json.loads(rules) == json.loads(validate_rules(dict(old), check_table=False))
+                not regrade
+                and not typo
+                and same_format
+                and task[1] == old['title']
                 and metadata == metadata_values(dict(old))
             ):
                 return {'id': tid, 'versioned': False, 'unchanged': True}
@@ -1563,12 +1693,17 @@ async def edit_task(tid: int, request: Request):
                     (tid, tid),
                 ).fetchone()
             )
-            if not protected:
+            correction = {}
+            if correct and (regrade or typo):
+                correction = correct_shared_task(c, old, task, rules, values, regrade)
+                if 'preview' in correction:
+                    return correction
+            if not protected or correct:
                 c.execute(
                     'UPDATE tasks SET title=?,body=?,kind=?,expected=?,revision=revision+1 WHERE id=?',
                     (*task[1:], tid),
                 )
-                result = {'id': tid, 'versioned': False}
+                result = {'id': tid, 'versioned': False, **correction}
             else:
                 newid = c.execute(
                     'INSERT INTO tasks(pool,title,body,kind,expected,enabled) VALUES(?,?,?,?,?,?)',
@@ -2126,35 +2261,85 @@ def recheck_exam(eid: int, request: Request):
             # Override belongs to this attempt; original condition and task stay fixed.
             if latest:
                 auto = config['tasks'][(a['pool'] - 1) % 27]['mode'] == 'auto'
+                rules = latest['grading_rules']
+                if (
+                    not auto
+                    and a['recheck_rules']
+                    and json.loads(a['recheck_rules']).get('auto_correction')
+                ):
+                    rules = json.dumps(
+                        json.loads(rules) | {'auto_correction': True}, ensure_ascii=False
+                    )
+                    auto = bool(answer_references(latest['expected'], rules))
                 c.execute(
                     'UPDATE answers SET recheck_expected=?,recheck_rules=?,score=CASE WHEN ? THEN NULL ELSE score END WHERE exam_id=? AND pool=?',
-                    (latest['expected'], latest['grading_rules'], auto, eid, a['pool']),
+                    (latest['expected'], rules, auto, eid, a['pool']),
                 )
                 if auto:
                     count += 1
     return {'ok': True, 'rechecked': count}
 
 
+def review_token(answer, rule, closed):
+    """Bind the teacher's edit to this answer, reference and grading policy."""
+    state = [
+        answer[k]
+        for k in (
+            'exam_id',
+            'pool',
+            'task_id',
+            'task_revision',
+            'answer_revision',
+            'recheck_expected',
+            'recheck_rules',
+            'score',
+        )
+    ]
+    return hashlib.sha256(json.dumps([state, rule, closed], sort_keys=True).encode()).hexdigest()
+
+
 @app.get('/api/admin/results/{eid}')
 def results(eid: int, request: Request):
     user(request, True)
     with db() as c:
-        e = c.execute('SELECT * FROM exams WHERE id=?', (eid,)).fetchone()
+        c.execute('BEGIN')
+        e = c.execute(
+            """SELECT e.*,u.name,u.class_name,u.subgroup,v.title AS fixed_title
+               FROM exams e JOIN users u ON u.id=e.user_id
+               LEFT JOIN fixed_variants v ON v.id=e.fixed_variant_id WHERE e.id=?""",
+            (eid,),
+        ).fetchone()
         if not e:
             raise HTTPException(404, 'Работа не найдена')
         answers = [
             checked_answer(a)
             for a in c.execute(
-                'SELECT a.*,t.title,t.body,t.expected,t.kind,t.answer_rows,t.answer_cols,t.grading_rules FROM answers a JOIN tasks t ON t.id=a.task_id WHERE exam_id=? ORDER BY pool',
+                'SELECT a.*,t.revision AS task_revision,t.title,t.body,t.expected,t.kind,t.answer_rows,t.answer_cols,t.grading_rules FROM answers a JOIN tasks t ON t.id=a.task_id WHERE exam_id=? ORDER BY pool',
                 (eid,),
             )
         ]
-        summary = evaluate(answers, exam_scoring(e, load_scoring(c)), exam_closed(e))
+        config = exam_scoring(e, load_scoring(c))
+        closed = exam_closed(e)
+        summary = evaluate(answers, config, closed)
+        for answer in answers:
+            answer['review_token'] = review_token(
+                answer, config['tasks'][(answer['pool'] - 1) % 27], closed
+            )
         if e['mode'] == 'training':
             summary['test'] = None
         return {
+            'review': dict(
+                id=eid,
+                name=e['name'],
+                class_name=e['class_name'],
+                subgroup=e['subgroup'],
+                variant=e['fixed_title']
+                or (e['variant_title'] if e['fixed_variant_id'] else '')
+                or str(eid),
+                status=exam_status(e),
+            ),
             'mode': e['mode'],
-            'closed': exam_closed(e),
+            'closed': closed,
             'answers': answers,
             'scoring': summary,
             'publication': {
@@ -2249,19 +2434,30 @@ async def grade(eid: int, pool: int, request: Request):
     except (KeyError, ValueError, TypeError):
         raise HTTPException(400, 'Укажите балл')
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
         if not 1 <= pool <= 729:
             raise HTTPException(400, 'Некорректный ключ задания')
         e = c.execute('SELECT * FROM exams WHERE id=?', (eid,)).fetchone()
         if not e:
             raise HTTPException(404, 'Работа не найдена')
-        maximum = exam_scoring(e, load_scoring(c))['tasks'][(pool - 1) % 27]['points']
+        rule = exam_scoring(e, load_scoring(c))['tasks'][(pool - 1) % 27]
+        maximum = rule['points']
         if not score.is_integer() or not 0 <= score <= maximum:
             raise HTTPException(400, f'Балл: целое число 0–{maximum}')
-        if not c.execute(
-            'SELECT 1 FROM answers WHERE exam_id=? AND pool=?', (eid, pool)
-        ).fetchone():
+        answer = c.execute(
+            'SELECT a.*,t.revision AS task_revision FROM answers a JOIN tasks t ON t.id=a.task_id WHERE a.exam_id=? AND a.pool=?',
+            (eid, pool),
+        ).fetchone()
+        if not answer:
             raise HTTPException(404, 'Ответ не найден')
+        if 'review_token' in v and v['review_token'] != review_token(answer, rule, exam_closed(e)):
+            raise HTTPException(
+                409, 'Ответ, эталон или оценка изменились. Обновите работу и сравните данные.'
+            )
         c.execute('UPDATE answers SET score=? WHERE exam_id=? AND pool=?', (score, eid, pool))
+        if 'review_token' in v:
+            updated = dict(answer) | {'score': score}
+            return {'ok': True, 'review_token': review_token(updated, rule, exam_closed(e))}
     return {'ok': True}
 
 

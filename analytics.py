@@ -111,8 +111,9 @@ def report(
     if practice and variant_id is not None:
         condition += ' AND e.fixed_variant_id=?'
         parameters.append(variant_id)
-    variant_join = 'LEFT JOIN fixed_variants v ON v.id=e.fixed_variant_id' if practice else ''
-    variant_title = ', v.title AS practice_title' if practice else ''
+    titles = practice or include_details
+    variant_join = 'LEFT JOIN fixed_variants v ON v.id=e.fixed_variant_id' if titles else ''
+    variant_title = ', v.title AS fixed_title' if titles else ''
     if class_name is not None or subgroup is not None:
         connection.create_function('casefold', 1, lambda value: (value or '').casefold())
         for column, value in (('class_name', class_name), ('subgroup', subgroup)):
@@ -190,7 +191,14 @@ def report(
                 'session_title': exam['session_title'],
                 'closed': closed,
                 'mode': exam['mode'],
-                **({'variant_title': exam['practice_title']} if practice else {}),
+                **(
+                    {
+                        'variant_title': exam['fixed_title']
+                        or (exam['variant_title'] if exam['fixed_variant_id'] is not None else '')
+                    }
+                    if titles
+                    else {}
+                ),
                 'status': exam_status(exam),
                 'scoring': summary,
                 'cells': cells,
@@ -215,6 +223,203 @@ def report(
         'attempts': len(rows),
         'students': len({exam['user_id'] for exam in exams}),
     }
+
+
+def answers_xlsx(data):
+    """Two rows per attempt. Store even numeric-looking answers as literal text."""
+    import re
+    from xml.sax.saxutils import escape
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    def column(n):
+        name = ''
+        while n:
+            n, digit = divmod(n - 1, 26)
+            name = chr(65 + digit) + name
+        return name
+
+    def literal(value):
+        text = re.sub(r'_([xX][\da-fA-F]{4}_)', r'_x005F_\1', value)
+        return escape(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '�', text))
+
+    def number(slot):
+        repeat, index = divmod(slot - 1, 27)
+        return str(index + 1) + (f'.{repeat + 1}' if repeat else '')
+
+    rows = data['rows']
+    slots = sorted({n for r in rows for n in r['answer_cells']}, key=lambda n: ((n - 1) % 27, n))
+    ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    pkg = 'http://schemas.openxmlformats.org/package/2006'
+    mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
+    buf = io.BytesIO()
+    with ZipFile(buf, 'w', compression=ZIP_DEFLATED) as book:
+        book.writestr(
+            '[Content_Types].xml',
+            f"""<Types xmlns="{pkg}/content-types">
+          <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+          <Override PartName="/xl/workbook.xml" ContentType="{mime}.sheet.main+xml"/>
+          <Override PartName="/xl/styles.xml" ContentType="{mime}.styles+xml"/>
+          <Override PartName="/xl/worksheets/sheet1.xml" ContentType="{mime}.worksheet+xml"/>
+          <Override PartName="/xl/worksheets/sheet2.xml" ContentType="{mime}.worksheet+xml"/>
+        </Types>""",
+        )
+        book.writestr(
+            '_rels/.rels',
+            f"""<Relationships xmlns="{pkg}/relationships">
+          <Relationship Id="r1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/>
+        </Relationships>""",
+        )
+        book.writestr(
+            'xl/workbook.xml',
+            f"""<workbook xmlns="{ns}" xmlns:r="{rel}">
+          <sheets><sheet name="Ответы" sheetId="1" r:id="r1"/>
+          <sheet name="Баллы" sheetId="2" r:id="r3"/></sheets></workbook>""",
+        )
+        book.writestr(
+            'xl/_rels/workbook.xml.rels',
+            f"""<Relationships xmlns="{pkg}/relationships">
+          <Relationship Id="r1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>
+          <Relationship Id="r2" Type="{rel}/styles" Target="styles.xml"/>
+          <Relationship Id="r3" Type="{rel}/worksheet" Target="worksheets/sheet2.xml"/>
+        </Relationships>""",
+        )
+        # Indices 0–2 are the default, header and ordinary cell. The remaining
+        # styles follow the same status values as the teacher's analytics matrix.
+        palette = {
+            'correct': 'C6EFCE',
+            'incorrect': 'FFC7CE',
+            'partial': 'FFEB9C',
+            'pending': 'E7EAF0',
+        }
+        styles = {key: i for i, key in enumerate(palette, 3)}
+        fills = ''.join(
+            f'<fill><patternFill patternType="solid"><fgColor rgb="FF{color}"/></patternFill></fill>'
+            for color in ('DCEAF7', *palette.values())
+        )
+        formats = ''.join(
+            f'<xf xfId="0" fontId="{int(i == 1)}" fillId="{fill}" borderId="0" numFmtId="0" '
+            'applyFont="1" applyFill="1" applyAlignment="1">'
+            '<alignment vertical="center" horizontal="center" wrapText="1"/></xf>'
+            for i, fill in enumerate((2, 0, 3, 4, 5, 6), 1)
+        )
+        book.writestr(
+            'xl/styles.xml',
+            f"""<styleSheet xmlns="{ns}">
+          <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>
+          <font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
+          <fills count="7"><fill><patternFill patternType="none"/></fill>
+          <fill><patternFill patternType="gray125"/></fill>{fills}</fills>
+          <borders count="1"><border/></borders>
+          <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+          <cellXfs count="7"><xf xfId="0" fontId="0" fillId="0" borderId="0" numFmtId="0"/>
+          {formats}</cellXfs>
+          <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+        </styleSheet>""",
+        )
+
+        def line(i, values, style=2, task_styles=()):
+            height = ' ht="34" customHeight="1"' if i == 1 else ''
+            write(f'<row r="{i}"{height}>')
+            for j, value in enumerate(values, 1):
+                if value is None:
+                    continue
+                fmt = task_styles[j - 4] if 4 <= j < 4 + len(task_styles) else style
+                attrs = f'r="{column(j)}{i}" s="{fmt}"'
+                if isinstance(value, (int, float)):
+                    if isinstance(value, float) and value.is_integer():
+                        value = int(value)
+                    write(f'<c {attrs}><v>{value}</v></c>')
+                else:
+                    write(
+                        f'<c {attrs} t="inlineStr"><is><t xml:space="preserve">{literal(value)}</t></is></c>'
+                    )
+            write('</row>')
+
+        for index in (1, 2):
+            with book.open(f'xl/worksheets/sheet{index}.xml', 'w') as stream:
+
+                def write(xml):
+                    stream.write(xml.encode('utf-8'))
+
+                write(f"""<worksheet xmlns="{ns}"><sheetViews><sheetView workbookViewId="0">
+                  <pane xSplit="3" ySplit="1" topLeftCell="D2" activePane="bottomRight" state="frozen"/>
+                  </sheetView></sheetViews><cols><col min="1" max="1" width="25" customWidth="1"/>
+                  <col min="2" max="2" width="32" customWidth="1"/>
+                  <col min="3" max="{len(slots) + 5}" width="18" customWidth="1"/></cols><sheetData>""")
+                line(
+                    1,
+                    [
+                        'Вариант',
+                        'Ученик / работа',
+                        'Строка' if index == 1 else 'Статус',
+                        *map(number, slots),
+                        'Первичный балл',
+                        'Тестовый балл',
+                    ],
+                    1,
+                )
+                for i, row in enumerate(rows, 1):
+                    cells = row['answer_cells']
+                    variant = row['variant_title'] or row['exam_id']
+                    name = f'{row["name"]}\n№ {row["exam_id"]}'
+                    summary = row['scoring']
+                    if not row['closed']:
+                        totals = ['—', 'В работе']
+                    elif summary['pending']:
+                        totals = [summary['primary'], 'На проверке']
+                    else:
+                        totals = [
+                            summary['primary'],
+                            summary['test'] if summary['test'] is not None else '—',
+                        ]
+                    colors = [styles[cells[n]['status']] if n in cells else 2 for n in slots]
+                    if index == 1:
+                        keys = [
+                            (cells[n]['expected'] or 'Нет эталона') if n in cells else '—'
+                            for n in slots
+                        ]
+                        answers = [
+                            (cells[n]['answer'] or 'Нет ответа') if n in cells else '—'
+                            for n in slots
+                        ]
+                        line(2 * i, [variant, name, 'Эталон', *keys], 1)
+                        line(
+                            2 * i + 1, [None, None, 'Ответ', *answers, *totals], task_styles=colors
+                        )
+                    else:
+                        points = [
+                            ('?' if cells[n]['score'] is None else cells[n]['score'])
+                            if n in cells
+                            else '—'
+                            for n in slots
+                        ]
+                        line(
+                            i + 1,
+                            [variant, name, row.get('status', ''), *points, *totals],
+                            task_styles=colors,
+                        )
+                if index == 2 and rows:
+                    for j, (key, label) in enumerate(
+                        (
+                            ('correct', 'Полный балл'),
+                            ('incorrect', 'Ноль баллов'),
+                            ('partial', 'Частичный балл'),
+                            ('pending', 'Оценка не выставлена'),
+                        ),
+                        len(rows) + 3,
+                    ):
+                        line(j, [label], styles[key])
+                    line(len(rows) + 7, ['—', 'Не назначено или перевод не применяется'])
+                write('</sheetData>')
+                if index == 1 and rows:
+                    write(f'<mergeCells count="{2 * len(rows)}">')
+                    for i in range(2, 2 * len(rows) + 1, 2):
+                        for col in ('A', 'B'):
+                            write(f'<mergeCell ref="{col}{i}:{col}{i + 1}"/>')
+                    write('</mergeCells>')
+                write('</worksheet>')
+    return buf.getvalue()
 
 
 def csv_report(data, kind):

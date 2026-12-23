@@ -56,6 +56,71 @@ def capture(page, task, step, anchor):
 
 
 @pytest.mark.parametrize('theme', ['dark', 'light'])
+def test_shared_reference_confirmation(
+    page, browser_server, browser_data, student_account, theme, request
+):
+    import sqlite3
+    import time
+
+    open_variants(page, browser_server, theme, request)
+    title = 'Проверка эталона ' + theme
+    url = browser_server + '/api/admin/tasks'
+    tid = page.request.post(
+        url,
+        headers=HEADERS,
+        data=dict(pool=2, title=title, body='Введите число', kind='number', expected='12'),
+    ).json()['id']
+    with sqlite3.connect(browser_data / 'data/exam.db') as db:
+        uid = db.execute(
+            'SELECT id FROM users WHERE last_name=?', (student_account['last_name'],)
+        ).fetchone()[0]
+        now = time.time()
+        eid = db.execute(
+            'INSERT INTO exams(user_id,started,deadline,finished) VALUES(?,?,?,?)',
+            (uid, now - 60, now, now - 1),
+        ).lastrowid
+        db.execute(
+            "INSERT INTO answers(exam_id,pool,task_id,text,score) VALUES(?,2,?,'13',0)", (eid, tid)
+        )
+
+    def cleanup():
+        with sqlite3.connect(browser_data / 'data/exam.db') as db:
+            db.execute('DELETE FROM answers WHERE exam_id=?', (eid,))
+            db.execute('DELETE FROM exams WHERE id=?', (eid,))
+        page.request.delete(f'{url}/{tid}', headers=HEADERS)
+
+    request.addfinalizer(cleanup)
+    q = page.locator('#bank-list-controls [name=q]')
+    q.fill('#' + str(tid))
+    q.press('Enter')
+    entry = page.locator('#variant-panel-bank .task-entry').filter(has_text=title)
+    expect(entry).to_have_count(1)
+    page.locator('[data-bank-pool="2"] > summary').click()
+    entry.locator(':scope > summary').click()
+    entry.locator('[data-bank-edit]').click()
+    form = entry.locator('form')
+    form.locator('[name=expected]').fill('13')
+    save = form.get_by_role('button', name='Сохранить изменения')
+    seen = []
+
+    def cancel(dialog):
+        seen.append(dialog.message)
+        dialog.dismiss()
+
+    page.once('dialog', cancel)
+    save.click()
+    expect(save).to_be_enabled()
+    assert 'Ручных оценок будет заменено: 1' in seen[0]
+    results = browser_server + f'/api/admin/results/{eid}'
+    assert page.request.get(results).json()['answers'][0]['expected'] == '12'
+    page.once('dialog', lambda dialog: dialog.accept())
+    save.click()
+    expect(page.locator('#message')).to_contain_text('Обновлено работ: 1')
+    a = page.request.get(results).json()['answers'][0]
+    assert a['task_id'] == tid and a['awarded_score'] == 1 and a['score_source'] == 'auto'
+
+
+@pytest.mark.parametrize('theme', ['dark', 'light'])
 def test_f1_reference(page, browser_server, theme, request):
     open_variants(page, browser_server, theme, request)
     url = browser_server + '/api/admin/tasks'

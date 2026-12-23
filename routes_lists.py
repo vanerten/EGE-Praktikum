@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from data_access import answers_by_exam, files_by_task, has_answer
 from answer_rules import answer_references
-from scoring import TASK_COUNT, evaluate, load_scoring, needs_manual_review
+from scoring import TASK_COUNT, effective_rule, evaluate, load_scoring, needs_manual_review
 from preferences import exam_scoring
 from exam_clock import status as exam_status
 from routes_roster import placement
@@ -194,8 +194,8 @@ def build_lists_router(connect, authenticate, checked_answer, exam_closed, file_
             def rules_for(snapshot):
                 return exam_scoring({'scoring_snapshot': snapshot}, config)['tasks']
 
-            def pending_score(snapshot, pool, score, expected, rules):
-                rule = rules_for(snapshot)[(pool - 1) % TASK_COUNT]
+            def pending_score(snapshot, pool, score, expected, rules, override):
+                rule = effective_rule(rules_for(snapshot)[(pool - 1) % TASK_COUNT], override)
                 has_reference = (
                     score is None
                     and rule['mode'] == 'auto'
@@ -214,7 +214,7 @@ def build_lists_router(connect, authenticate, checked_answer, exam_closed, file_
                     now,
                 )
 
-            c.create_function('pending_score', 5, pending_score, deterministic=True)
+            c.create_function('pending_score', 6, pending_score, deterministic=True)
             c.create_function('closed_at_request', 4, closed_at_request, deterministic=True)
             source += """
                 AND closed_at_request(e.mode,e.finished,e.deadline,e.paused_remaining)
@@ -223,7 +223,7 @@ def build_lists_router(connect, authenticate, checked_answer, exam_closed, file_
                     WHERE a.exam_id=e.id AND pending_score(
                         e.scoring_snapshot,a.pool,a.score,
                         COALESCE(a.recheck_expected,t.expected),
-                        COALESCE(a.recheck_rules,t.grading_rules)
+                        COALESCE(a.recheck_rules,t.grading_rules),a.recheck_rules
                     )
                 )
             """

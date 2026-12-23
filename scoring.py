@@ -102,6 +102,16 @@ def validate_scoring(value: dict) -> dict:
     }
 
 
+def effective_rule(rule, recheck_rules):
+    if (
+        rule['mode'] == 'manual'
+        and recheck_rules
+        and json.loads(recheck_rules).get('auto_correction')
+    ):
+        return rule | {'mode': 'auto'}
+    return rule
+
+
 def needs_manual_review(score, rule, has_reference):
     if score is not None:
         return not 0 <= score <= rule['points']
@@ -132,7 +142,9 @@ def evaluate(answers: list[dict], config: dict, closed: bool = True) -> dict:
     pending = 0
     maximum = 0
     for answer in answers:
-        rule = config['tasks'][(answer['pool'] - 1) % TASK_COUNT]
+        rule = effective_rule(
+            config['tasks'][(answer['pool'] - 1) % TASK_COUNT], answer.get('recheck_rules')
+        )
         maximum += rule['points']
         answer['max_score'] = rule['points']
         answer['grading_mode'] = rule['mode']

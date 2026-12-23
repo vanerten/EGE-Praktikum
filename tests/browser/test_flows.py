@@ -2472,13 +2472,31 @@ def test_analytics_applied_exports(page, browser_data, browser_server, student_a
         expect(panel.locator(f'[data-analytics-exam="{ids[i]}"]')).to_be_visible()
         expect(panel).to_contain_text('Работ: 1 · Учеников: 1')
         expect(panel.locator('.analytics-matrix tbody td').nth(12)).to_have_text(str(1 - i))
-        for export in ['matrix', 'details', 'statistics']:
+        for export in ['matrix', 'details', 'statistics', 'xlsx']:
             link = panel.locator(f'a[href*="kind={export}"]')
             assert parse_qs(urlsplit(link.get_attribute('href')).query) == dict(
                 params, kind=[export]
             )
             with page.expect_download() as dl:
                 link.click()
+            if export == 'xlsx':
+                from xml.etree import ElementTree
+                from zipfile import ZipFile
+
+                with ZipFile(dl.value.path()) as book:
+                    sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                lines = sheet.findall('.//{*}row')
+                assert len(lines) == 3
+                variant = lines[1].find('{*}c')
+                assert (variant.findtext('{*}v') or variant.findtext('.//{*}t')) == (
+                    'Сети' if i else str(ids[i])
+                )
+                assert student_account['last_name'] in lines[1].findall('{*}c')[1].findtext(
+                    './/{*}t'
+                )
+                assert lines[2].find("{*}c[@r='D3']").findtext('.//{*}t') == str(73 + i)
+                assert lines[2].find("{*}c[@r='E3']").findtext('{*}v') == str(1 - i)
+                continue
             with dl.value.path().open(encoding='utf-8-sig', newline='') as f:
                 rows = list(csv.DictReader(f, delimiter=';'))
             if export == 'statistics':
@@ -2524,7 +2542,7 @@ def test_analytics_applied_exports(page, browser_data, browser_server, student_a
         assert not page.evaluate("document.activeElement.matches('#analytics-result a')")
         expect(panel).to_contain_text('Показать результаты')
         mode.select_option(kind)
-        expect(panel.locator('a[href]')).to_have_count(4)
+        expect(panel.locator('a[href]')).to_have_count(5)
     form.locator('[name=day]').fill('2023-10-01')
     form.locator('button').click()
     expect(panel).to_contain_text('Работ: 0')
@@ -2540,7 +2558,7 @@ def test_analytics_out_of_order_and_failure(page, browser_server):
     panel = page.locator('#analytics-result')
     button = form.locator('button')
     button.click()
-    expect(panel.locator('a[href]')).to_have_count(4)
+    expect(panel.locator('a[href]')).to_have_count(5)
     page.evaluate("""() => {
         const send=window.fetch;
         window.fetch=async (url,...args)=>{
@@ -2555,9 +2573,9 @@ def test_analytics_out_of_order_and_failure(page, browser_server):
     expect(panel.locator('a[href]')).to_have_count(0)
     form.locator('[name=mode]').select_option('training')
     button.click()
-    expect(panel.locator('a[href*="mode=training"]')).to_have_count(4)
+    expect(panel.locator('a[href*="mode=training"]')).to_have_count(5)
     page.evaluate('async()=>{releaseAnalytics();await new Promise(r=>requestAnimationFrame(r))}')
-    expect(panel.locator('a[href*="mode=training"]')).to_have_count(4)
+    expect(panel.locator('a[href*="mode=training"]')).to_have_count(5)
     page.route(
         '**/api/admin/analytics?*',
         lambda route: route.fulfill(status=503, json={'detail': 'Сбой отчёта'}),
