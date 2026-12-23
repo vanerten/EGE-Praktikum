@@ -25,6 +25,46 @@ def contrast(first, second, opacity=1, surface=None):
     return max(a, b) / min(a, b)
 
 
+@pytest.mark.parametrize('target', ['light', 'dark'])
+def test_theme_first_frames(page, target):
+    field = page.locator('#student-login input').first
+    field.fill('Тест')
+    samples = field.evaluate(
+        """async (field, target) => {
+        const toggle = document.querySelector('#theme-toggle');
+        const button = document.querySelector('#student-login button');
+        const read = () => {
+            const s = getComputedStyle(field), b = getComputedStyle(button);
+            return [s.color, s.backgroundColor, s.borderLeftColor,
+                    getComputedStyle(field.closest('section')).backgroundColor,
+                    b.color, b.backgroundColor];
+        };
+        const settle = async () => {
+            read();
+            await Promise.all([field,button].flatMap(e=>e.getAnimations()).map(a=>a.finished));
+        };
+        if (target === 'dark') toggle.click();
+        await settle();
+        toggle.click();
+        const frames = [read()];
+        for (let i=0; i<3; i++) {
+            await new Promise(requestAnimationFrame);
+            frames.push(read());
+        }
+        await settle();
+        return [...frames,read()];
+    }""",
+        target,
+    )
+    assert page.locator('html').get_attribute('data-theme') == target
+    assert field.input_value() == 'Тест'
+    assert field.evaluate('e=>document.activeElement===e')
+    for frame, (ink, fill, edge, panel, label, button) in enumerate(samples):
+        assert contrast(ink, fill) >= 4.5, (target, frame, ink, fill)
+        assert min(contrast(edge, bg) for bg in (panel, fill)) >= 3, (target, frame, edge)
+        assert contrast(label, button) >= 4.5, (target, frame, label, button)
+
+
 @pytest.mark.parametrize('theme', ['dark', 'light'])
 def test_field_edges(page, theme):
     field = page.locator('#student-login input').first

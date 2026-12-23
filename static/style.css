@@ -110,13 +110,14 @@ main{max-width:1440px;margin:24px auto;padding:0 24px}
 h2{font-size:22px;font-weight:600;letter-spacing:-.25px}h3{font-size:18px;font-weight:600}h4{font-size:16px;font-weight:600}
 section,.card,dialog{box-shadow:0 6px 24px #00000020}
 section,.card{padding:22px;border-radius:12px}
-input,textarea,select{background:var(--surface-inset);color:var(--text);border-color:var(--field-edge);transition:border-color .12s,background .12s}
+/* При смене темы текст, фон и границы должны обновляться в одном кадре. */
+input,textarea,select{background:var(--surface-inset);color:var(--text);border-color:var(--field-edge)}
 input::placeholder,textarea::placeholder{color:#aab2c0;opacity:1}
 input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disabled){border-color:#96a6bd}
 input:disabled,textarea:disabled,select:disabled{color:var(--muted);background:#24272b;opacity:1;cursor:default}
 input[type=checkbox],input[type=range]{accent-color:var(--accent)}
 input[type=file]{font-size:14px}input::file-selector-button{background:var(--surface-control);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:6px 10px;margin-right:12px;font:inherit;cursor:pointer}
-button,.button-link{border-radius:7px;min-height:36px;transition:filter .12s,background .12s,border-color .12s;box-shadow:0 1px 2px #00000030}
+button,.button-link{border-radius:7px;min-height:36px;transition:filter .12s;box-shadow:0 1px 2px #00000030}
 button{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:500}
 button:hover:not(:disabled),.button-link:hover{filter:brightness(1.12)}button:active:not(:disabled){filter:brightness(.92)}
 button.secondary,.button-link{background:var(--surface-control);color:var(--text);border-color:var(--border)}
