@@ -512,7 +512,7 @@ function bindBulkWorkActions(exams,container){
  for(const exam of exams){
   if(selectedWorks.has(exam.id))selectedWorks.set(exam.id,exam);
   const row=document.querySelector(`[data-exam-row="${exam.id}"]`),cell=document.createElement('td'),input=document.createElement('input');input.type='checkbox';input.dataset.selectWork=exam.id;input.setAttribute('aria-label','Выбрать работу №'+exam.id+' — '+exam.name);input.checked=selectedWorks.has(exam.id);cell.append(input);row.prepend(cell);inputs.push(input);
-  if(exam.closed)row.dataset.reviewId=exam.id;
+  if(exam.closed){row.dataset.reviewId=exam.id;row.dataset.reviewName=exam.name}
   input.onchange=()=>{if(input.checked&&selectedWorks.size>=500){input.checked=false;notice('Можно выбрать не более 500 работ за один раз.');return}if(input.checked)selectedWorks.set(exam.id,exam);else selectedWorks.delete(exam.id);update()};
  }
  table.querySelectorAll('[data-day-heading] th').forEach(cell=>cell.colSpan=8);

@@ -1,36 +1,45 @@
 // One teacher dialog. The selection is frozen to the visible page at opening.
 function openManualReview(initial){
- const ids=Array.from(document.querySelectorAll('#admin-panel-works [data-review-id]'),row=>Number(row.dataset.reviewId));
+ const names=new Map(Array.from(document.querySelectorAll('#admin-panel-works [data-review-id]'),row=>[+row.dataset.reviewId,row.dataset.reviewName]));
+ const ids=[...names.keys()];
  let current=initial.review.id, busy=false, changed=false, items=[];
  if(!ids.includes(current))ids.unshift(current);
  const dialog=contentDialog('Ручная проверка');
  dialog.id='manual-review';
  const body=dialog.querySelector('#content-dialog-body');
+ let mode='student',filter='pending';
  body.innerHTML=`
  <div class="review-bar">
-  <label>Проверять <select id="review-mode"><option value="student">По ученику</option><option value="task">По заданию</option></select></label>
-  <label hidden>Задание <select id="review-slot"></select></label>
-  <label>Показать <select id="review-filter"><option value="pending">Требуют проверки</option><option value="manual">Все задания ручной проверки</option><option value="all">Все задания работы</option></select></label>
+  <div class="review-tabs" role="group" aria-label="Режим проверки">
+   <button data-mode="student">По ученикам</button><button data-mode="task">По заданиям</button>
+  </div>
   <button class="secondary" data-reload>Обновить</button>
  </div>
+ <div class="review-picker">
+  <button class="secondary" data-prev aria-label="Предыдущий ученик">‹</button>
+  <select id="review-person" aria-label="Ученик и работа"></select>
+  <button class="secondary" data-next aria-label="Следующий ученик">›</button>
+  <select id="review-slot" aria-label="Номер задания" hidden></select>
+ </div>
  <div data-summary></div>
- <div class="review-bar" data-navigation>
-  <button class="secondary" data-prev>Предыдущий ученик</button>
-  <button class="secondary" data-next>Следующий ученик</button>
+ <div class="review-bar">
+  <div class="review-tabs" role="group" aria-label="Показать">
+   <button data-filter="pending">Требуют проверки</button><button data-filter="manual">Все ручные</button><button data-filter="all">Все задания</button>
+  </div>
   <button class="secondary" data-pending>Следующий непроверенный</button>
  </div>
- <p class="muted">Завершённые работы на текущей странице: ${ids.length}. Учитываются применённые фильтры.</p>
- <div class="review-list" tabindex="0" aria-label="Ответы и баллы"></div>
- <div class="review-bar">
-  <button data-save>Сохранить</button>
-  <button data-save-next>Сохранить и перейти к следующему</button>
+ <div class="review-list" tabindex="0" aria-label="Ответы и баллы"></div>`;
+ body.insertAdjacentHTML('afterend',`<div class="review-bar review-footer">
   <span data-notice role="status"></span>
- </div>`;
- const q=sel=>dialog.querySelector(sel), mode=q('#review-mode'),filter=q('#review-filter'),slot=q('#review-slot');
+  <button class="secondary" data-save>Сохранить</button>
+  <button data-save-next>Сохранить и перейти к следующему</button>
+ </div>`);
+ const q=sel=>dialog.querySelector(sel), picker=q('#review-person'),slot=q('#review-slot');
+ picker.replaceChildren(...ids.map(id=>new Option((names.get(id)||initial.review.name)+' · №'+id,id)));
  const list=q('.review-list'),info=q('[data-notice]'),summary=q('[data-summary]');
  const records=new Map([[current,initial]]);
- const byTask=()=>mode.value==='task';
- const dirty=item=>item.input.value!==item.original||item.input.validity.badInput;
+ const byTask=()=>mode==='task';
+ const dirty=item=>item.input.value!==item.original;
  const edited=()=>items.some(dirty);
  const discard=()=>!edited()||confirm('Есть несохранённые баллы. Отменить эти изменения?');
  const load=id=>api('/admin/results/'+id);
@@ -54,27 +63,36 @@ function openManualReview(initial){
   q('[data-save]').disabled=busy||!edited();
   q('[data-save-next]').disabled=busy||!edited();
   q('[data-save-next]').hidden=byTask();
-  q('[data-navigation]').hidden=byTask();
-  slot.parentElement.hidden=!byTask();
+  for(const el of [picker,q('[data-prev]'),q('[data-next]'),q('[data-pending]')])el.hidden=byTask();
+  slot.hidden=!byTask();
  }
+ const manual=a=>a.grading_mode==='manual'||a.score_source!=='auto';
  function totals(){
-  if(byTask()){
-   const different=new Set(items.map(({a})=>a.task_id+':'+a.task_revision)).size>1;
-   summary.innerHTML='<h3>Задание №'+taskNumber(+slot.value)+' · Работ: '+items.length+'</h3>'+
-    (different?'<p>Разные задания или редакции. Сверяйте эталон в каждой строке.</p>':'');
-  }else{
-   const r=records.get(current),s=r.scoring;
-   const manual=r.answers.filter(a=>a.score_source==='manual').reduce((n,a)=>n+a.score,0);
-   summary.innerHTML=`<h3>${person(r.review)}</h3><p>${work(r.review)}</p>
-    <p>Проверено: ${r.answers.length-s.pending} · Осталось: ${s.pending} · Выставлено вручную: ${manual} · Первичный балл: ${s.primary}/${s.maximum} · Тестовый: ${s.test??'—'}</p>`;
-  }
+  const r=records.get(current),s=r.scoring;
+  const answers=byTask()?[...records.values()].filter(v=>v.closed).flatMap(v=>v.answers.filter(a=>a.pool===+slot.value)):r.answers;
+  const rows=answers.filter(manual);
+  const done=rows.filter(a=>a.score_source!=='pending').length;
+  const sum=rows.reduce((n,a)=>n+(a.score_source==='manual'?a.score:0),0);
+  const max=rows.reduce((n,a)=>n+a.max_score,0);
+  const different=byTask()&&new Set(answers.map(a=>a.task_id+':'+a.task_revision)).size>1;
+  const context=byTask()?`Задание №${taskNumber(+slot.value)} · Работ: ${answers.length}`:
+    [r.review.class_name,r.review.subgroup].filter(Boolean).map(esc).concat(work(r.review)).join(' · ');
+  summary.innerHTML=`
+   <div class="review-meta"><span>${context}</span><span>Завершённые работы на странице с учётом фильтров: ${ids.length}</span></div>
+   ${different?'<p>Разные задания или редакции. Сверяйте эталон в каждой строке.</p>':''}
+   <div class="review-stats">
+    <div>Проверено <strong>${done}/${rows.length}</strong></div>
+    <div>Осталось: <strong>${rows.length-done}</strong></div>
+    <div>Ручные баллы <strong>${sum}/${max}</strong></div>
+   </div>
+   <progress aria-label="Проверено ручных заданий" value="${done}" max="${rows.length||1}"></progress>
+   ${byTask()?'':`<div class="review-meta">Первичный балл: ${s.primary}/${s.maximum} · Тестовый: ${s.test??'—'}</div>`}`;
  }
  function toggleFull(item,button){
   const {a,r,tr}=item;
   if(button.getAttribute('aria-expanded')==='true'){
    tr.nextElementSibling.remove();
    button.setAttribute('aria-expanded','false');
-   button.textContent='Открыть';
    button.setAttribute('aria-label',item.openLabel);
    list.scrollTop=item.scroll;
    body.scrollTop=item.outerScroll;
@@ -86,7 +104,7 @@ function openManualReview(initial){
   const full=document.createElement('tr');
   full.dataset.full='';
   const extra=[['Код Python',a.kind==='code'?a.text:a.scratch_code],['Ввод',a.stdin],['Вывод',a.program_output]];
-  full.innerHTML=`<td colspan="7"><h3>№${taskNumber(a.pool)} · ${esc(a.title)}</h3>
+  full.innerHTML=`<td colspan="5"><h3>№${taskNumber(a.pool)} · ${esc(a.title)}</h3>
    <div class="body">${formatCondition(a.body)}</div>
    ${links(r.files.filter(f=>f.task_id===a.task_id||f.pool===a.pool))}
    <h4>Ответ ученика</h4>${value(a,false)}<h4>Персональный эталон</h4>${value(a,true)}
@@ -95,38 +113,47 @@ function openManualReview(initial){
    <button class="secondary">Свернуть задание</button></td>`;
   tr.after(full);
   button.setAttribute('aria-expanded','true');
-  button.textContent='Свернуть';
   button.setAttribute('aria-label','Свернуть задание №'+taskNumber(a.pool));
   full.querySelector('button').onclick=()=>toggleFull(item,button);
   list.scrollTop=tr.offsetTop-list.querySelector('thead').offsetHeight-list.querySelector('table').offsetTop;
  }
  function render(){
   items=[];
-  list.innerHTML=`<table><thead><tr><th>№</th><th>${byTask()?'Ученик и работа':'Задание'}</th><th>Ответ ученика</th><th>Эталон</th><th>Балл / макс.</th><th>Проверка</th><th>Условие</th></tr></thead><tbody></tbody></table>`;
+  picker.value=String(current);
+  slot.dataset.last=slot.value;
+  for(const b of dialog.querySelectorAll('[data-mode],[data-filter]')){
+   b.setAttribute('aria-pressed',String(b.dataset.mode===mode||b.dataset.filter===filter));
+  }
+  list.innerHTML=`<table><thead><tr><th>№</th><th>${byTask()?'Ученик / ответ':'Задание / ответ'}</th><th>Персональный эталон</th><th>Баллы</th><th aria-label="Условие"></th></tr></thead><tbody></tbody></table>`;
   for(const id of byTask()?ids:[current]){
    const r=records.get(id);
    if(!r.closed)continue;
    for(const a of r.answers){
     if(byTask()&&a.pool!==+slot.value)continue;
-    if(filter.value==='pending'&&a.score_source!=='pending')continue;
-    if(filter.value==='manual'&&a.grading_mode!=='manual'&&a.score_source==='auto')continue;
+    if(filter==='pending'&&a.score_source!=='pending')continue;
+    if(filter==='manual'&&!manual(a))continue;
     const tr=list.querySelector('tbody').insertRow(),n=taskNumber(a.pool);
     const title=byTask()?person(r.review)+'<br>'+work(r.review)+'<br>'+esc(a.title):esc(a.title);
     const label='Балл за №'+n+', работа №'+id;
-    tr.innerHTML=`<td>№${n}</td><td>${title}<small class="muted">ID ${a.task_id} · ред. ${a.task_revision}</small></td>
-     <td data-label="Ответ"><div class="review-value">${value(a,false)}</div></td>
+    tr.innerHTML=`<td>№${n}</td><td><strong>${title}</strong>
+     <small class="muted"> · ID ${a.task_id} · ред. ${a.task_revision}</small>
+     <div class="review-value">${value(a,false)}</div><span data-state role="status"></span></td>
      <td data-label="Эталон"><div class="review-value">${value(a,true)}</div></td>
-     <td data-label="Балл"><input data-score type="number" step="1" min="0" max="${a.max_score}" value="${a.score??''}" aria-label="${label}"> / ${a.max_score}</td>
-     <td data-state role="status"></td><td><button class="secondary" data-expand-grade aria-expanded="false">Открыть</button></td>`;
-    const input=tr.querySelector('input'),status=tr.querySelector('[data-state]'),button=tr.querySelector('button');
+     <td><select data-score aria-label="${label}"></select></td>
+     <td><button class="secondary" data-expand-grade aria-expanded="false" title="Показать или свернуть задание"></button></td>`;
+    const input=tr.querySelector('[data-score]'),status=tr.querySelector('[data-state]'),button=tr.querySelector('button');
+    input.add(new Option('— / '+a.max_score,''));
+    for(let i=0;i<=a.max_score;i++)input.add(new Option(i+' / '+a.max_score,i));
+    input.value=a.score??'';
     const item={a,r,tr,input,status,original:input.value};
     item.openLabel='Открыть задание №'+n+', работа №'+id;
     button.setAttribute('aria-label',item.openLabel);
     items.push(item);
     item.baseText=a.score_source==='pending'?'Ожидает проверки':a.score_source==='manual'?'Оценено вручную':'Автоматически: '+a.awarded_score;
-    state(item,item.baseText);
+    state(item,item.baseText,a.score_source==='manual'?'saved':'');
     button.onclick=()=>toggleFull(item,button);
-    input.oninput=()=>{
+    input.onchange=()=>{
+     if(!input.value)input.value=item.original;
      state(item,dirty(item)?'Не сохранено':item.baseText,dirty(item)?'dirty':'');
      info.textContent=edited()?'Изменено: '+items.filter(dirty).length:'';
      controls();
@@ -142,6 +169,7 @@ function openManualReview(initial){
   }
   if(!items.length)list.innerHTML='<p>Нет заданий по выбранному фильтру. Выберите другой режим показа.</p>';
   list.scrollTop=0;
+  body.scrollTop=0;
   totals();
   controls();
  }
@@ -187,19 +215,44 @@ function openManualReview(initial){
   render();
   info.textContent='';
  }
- for(const select of [mode,filter,slot]){
-  select.onchange=()=>{
-   const before=select.dataset.last;
-   if(!discard()){select.value=before;return}
+ for(const b of dialog.querySelectorAll('[data-mode]')){
+  b.onclick=()=>{
+   if(mode===b.dataset.mode||!discard())return;
+   const previous=mode;
    locked(async()=>{
-    try{if(select===mode)await refresh();else{info.textContent='';render()}}
-    catch(error){select.value=before;throw error}
-    select.dataset.last=select.value;
-    slot.dataset.last=slot.value;
+    mode=b.dataset.mode;
+    try{await refresh()}catch(error){mode=previous;throw error}
    });
   };
-  select.dataset.last=select.value;
  }
+ for(const b of dialog.querySelectorAll('[data-filter]')){
+  b.onclick=()=>{
+   if(filter===b.dataset.filter||!discard())return;
+   filter=b.dataset.filter;
+   info.textContent='';
+   render();
+   b.focus({preventScroll:true});
+  };
+ }
+ picker.onchange=()=>{
+  const id=+picker.value;
+  picker.value=String(current);
+  if(!discard())return;
+  locked(async()=>{
+   info.textContent='Загрузка…';
+   const r=await load(id);
+   if(!r.closed)throw Error('Работа снова открыта. Обновите список.');
+   records.set(id,r);
+   current=id;
+   info.textContent='';
+   render();
+  });
+ };
+ slot.onchange=()=>{
+  if(!discard()){slot.value=slot.dataset.last;return}
+  info.textContent='';
+  render();
+ };
  q('[data-reload]').onclick=()=>{if(discard())locked(refresh)};
  async function save(next){
   const updates=items.filter(dirty);
@@ -207,7 +260,7 @@ function openManualReview(initial){
   info.textContent='Сохранение…';
   for(const item of updates){
    const {input,a,r}=item;
-   const score=input.valueAsNumber,id=r.review.id;
+   const score=input.value===''?NaN:Number(input.value),id=r.review.id;
    if(!Number.isInteger(score)||score<0||score>a.max_score){
     state(item,'Не сохранено. Введите целое число от 0 до '+a.max_score,'error');failed++;continue;
    }
@@ -229,6 +282,7 @@ function openManualReview(initial){
    }
   }
   info.textContent='Сохранено: '+saved+' · Не сохранено: '+failed;
+  if(saved&&byTask())totals();
   if(saved&&!byTask()){
    try{
     const fresh=await load(current);
